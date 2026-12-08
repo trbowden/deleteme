@@ -31,7 +31,13 @@ do $$ begin
 end $$;
 -- cannot make self admin, cannot change plan
 update public.profiles set is_admin = true where id = '00000000-0000-0000-0000-00000000000a';
-update public.subscriptions set plan_id = 'pro';
+do $$ begin
+  begin
+    update public.subscriptions set plan_id = 'pro';
+    raise exception 'subscription writable';
+  exception when insufficient_privilege then null;
+  end;
+end $$;
 do $$ begin
   assert not (select is_admin from public.profiles where id = '00000000-0000-0000-0000-00000000000a'), 'no self-admin';
   assert public.effective_plan('00000000-0000-0000-0000-00000000000a') = 'free', 'no self-upgrade';
@@ -104,3 +110,15 @@ insert into public.privacy_requests (user_id, law, subject, body, sent_at)
 do $$ begin
   assert (select deadline_at::date from public.privacy_requests limit 1) = '2027-01-15', 'CCPA 45 days';
 end $$;
+
+-- visitors see the pricing table, nothing personal
+set role anon;
+do $$ begin
+  assert (select count(*) from public.plans) >= 3, 'anon reads plans';
+  begin
+    perform 1 from public.accounts;
+    raise exception 'anon reads accounts';
+  exception when insufficient_privilege then null;
+  end;
+end $$;
+reset role;

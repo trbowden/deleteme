@@ -13,6 +13,8 @@ automated actions on other sites, and anything hard to undo.
   merge through a pull request once `Build check` passes. `Build check` runs on pull requests only (Actions minutes are limited).
 - Schema changes go in a new file in `supabase/migrations/`, with SQL tests in `supabase/tests/`.
   Run `scripts/test-migrations.sh` before pushing.
+- New tables aren't exposed to the Data API automatically: grant each one to `authenticated` (and `anon` only for
+  public reference data) in its migration, like `20261208170300_api_grants.sql`.
 - Security lives in the database (row-level security). Ciphertext tables have no user policies; only functions read them.
 - Every edge function checks its caller with `requireUser` / `requireCron` from `_shared/auth.ts`.
   Anything that stores, shows or uses a password requires aal2.

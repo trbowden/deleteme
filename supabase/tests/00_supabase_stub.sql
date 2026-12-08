@@ -17,6 +17,5 @@ create function auth.role() returns text language sql stable as
 create function auth.jwt() returns jsonb language sql stable as
   $$ select jsonb_build_object('aal', coalesce(nullif(current_setting('request.jwt.claim.aal', true), ''), 'aal1')) $$;
 grant usage on schema public to anon, authenticated, service_role;
-alter default privileges in schema public grant all on tables to anon, authenticated, service_role;
-alter default privileges in schema public grant all on sequences to anon, authenticated, service_role;
+-- Like new Supabase projects: tables are not exposed automatically (migrations grant them).
 alter default privileges in schema public grant execute on functions to anon, authenticated, service_role;
