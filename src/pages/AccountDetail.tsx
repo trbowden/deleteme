@@ -1,0 +1,305 @@
+import { useState } from "react";
+import { Link, useParams } from "react-router-dom";
+import { toast } from "sonner";
+import { format } from "date-fns";
+import { AlertTriangle, Bot, Eye, ExternalLink, FileText, Hand, MonitorPlay, Square } from "lucide-react";
+import { PageHeader } from "@/components/AppLayout";
+import { IssueBadges, StatusPill } from "@/components/Badges";
+import { RequireTwoStep } from "@/components/RequireTwoStep";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { Checkbox } from "@/components/ui/checkbox";
+import { Textarea } from "@/components/ui/textarea";
+import { Switch } from "@/components/ui/switch";
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { supabase, useRows, useSave } from "@/hooks/useDb";
+import { fn } from "@/integrations/supabase/client";
+import { useAuth } from "@/lib/auth";
+import { useEntitlements } from "@/lib/entitlements";
+import { ACTIONS, DIFFICULTY } from "@/lib/labels";
+import { cn } from "@/lib/utils";
+import type { InvRow } from "@/pages/Inventory";
+
+interface Detail extends InvRow {
+  notes: string | null; unattended_ok: boolean; delete_url: string | null; privacy_url: string | null; privacy_email: string | null;
+  directory_notes: string | null; grace_period_days: number | null; deactivates_only: boolean; compromised_count: number;
+}
+interface RunItem { id: string; action: string; tier: string; status: string; current_step: string | null; needs_you_reason: string | null; live_view_url: string | null; error: string | null; queued_at: string }
+interface Approval { id: string; action: string; unattended: boolean; approved_at: string; expires_at: string; used_at: string | null; revoked_at: string | null }
+interface Ev { id: number; kind: string; message: string; created_at: string }
+
+const AUTO_FOR: Record<string, string> = { delete: "delete_account", remove_data: "remove_data", keep_secure: "change_password" };
+const WORDS: Record<string, string> = { delete_account: "Delete the account", remove_data: "Remove your personal data", change_password: "Change the password", export_data: "Download your data" };
+
+export default function AccountDetail() {
+  const { id } = useParams();
+  const { mfa } = useAuth();
+  const ent = useEntitlements();
+  const a = useRows<Detail>(["accounts", id], () => supabase.from("my_accounts").select("*").eq("id", id).single());
+  const runs = useRows<RunItem[]>(["run_items", id], () => supabase.from("run_items").select("*").eq("account_id", id).order("queued_at", { ascending: false }).limit(10));
+  const approvals = useRows<Approval[]>(["approvals", id], () => supabase.from("approvals").select("*").eq("account_id", id).order("approved_at", { ascending: false }));
+  const events = useRows<Ev[]>(["events", id], () => supabase.from("account_events").select("id,kind,message,created_at").eq("account_id", id).order("created_at", { ascending: false }).limit(50));
+  const gas = useRows<{ id: string; label: string; gmail_connected_at: string | null }[]>(["google_accounts", "list2"], () => supabase.from("google_accounts").select("id,label,gmail_connected_at"));
+  const [pw, setPw] = useState<string | null>(null);
+  const [approveOpen, setApproveOpen] = useState(false);
+  const [letterOpen, setLetterOpen] = useState(false);
+
+  const patch = useSave(async (p: Partial<Detail>) => {
+    const { error } = await supabase.from("accounts").update(p).eq("id", id);
+    if (error) throw error;
+  }, ["accounts", "events", "needs-count"]);
+  const reveal = useSave(async () => setPw((await fn<{ password: string }>("vault", { action: "reveal", account_id: id })).password), ["events"]);
+  const start = useSave(async () => {
+    const r = await fn<{ ok: boolean; reason?: string }>("automation", { action: "start", account_id: id });
+    if (!r.ok) toast.message(r.reason ?? "This needs you first");
+    else toast.success("Started. Watch it below.");
+  }, ["run_items", "accounts", "events", "needs-count"]);
+  const runAction = useSave((v: { action: string; run_item_id: string }) => fn("automation", v), ["run_items", "accounts", "events"]);
+  const resolve = useSave((outcome: string) => fn("automation", { action: "resolve", account_id: id, outcome }), ["accounts", "events", "run_items", "needs-count"], "Saved");
+  const revoke = useSave((approval_id: string) => fn("automation", { action: "revoke", approval_id }), ["approvals"], "Approval withdrawn");
+
+  if (!a.data) return <p className="text-muted-foreground">Loading…</p>;
+  const acc = a.data;
+  const auto = AUTO_FOR[acc.chosen_action];
+  const automated = auto ? acc.automated_actions.includes(auto) : false;
+  const active = runs.data?.find((r) => ["queued", "running", "needs_you", "waiting_final_ok"].includes(r.status) && r.tier === "automated");
+  const validApproval = approvals.data?.find((p) => p.action === auto && !p.used_at && !p.revoked_at && new Date(p.expires_at) > new Date());
+
+  return (
+    <div>
+      <PageHeader title={acc.site_name} subtitle={<>{acc.domain}{acc.username ? ` · ${acc.username}` : ""} · <StatusPill status={acc.status} />{acc.status_reason ? ` ${acc.status_reason}` : ""}</>}
+        actions={<Button variant="outline" asChild><Link to="/accounts">All accounts</Link></Button>} />
+
+      <div className="grid gap-4 lg:grid-cols-3">
+        <div className="space-y-4 lg:col-span-2">
+          <section className="rounded-lg border bg-card p-4">
+            <h2 className="font-medium">Security</h2>
+            <div className="mt-2"><IssueBadges a={acc} /></div>
+            <ul className="mt-2 space-y-1 text-sm text-muted-foreground">
+              {acc.compromised && <li>This password appears {acc.compromised_count.toLocaleString()} times in known data leaks. Attackers try leaked passwords first.</li>}
+              {acc.reused_count > 0 && <li>The same password is used on {acc.reused_count} other account(s). <Link className="underline" to="/accounts?issue=reused">See them</Link>.</li>}
+              {acc.weak && <li>The password is short or easy to guess.</li>}
+              {acc.breaches?.map((b) => <li key={b}>Your email for this site was in the <strong>{b}</strong> breach.</li>)}
+            </ul>
+            <div className="mt-3">
+              {mfa === "aal2" ? (
+                pw ? <div className="flex items-center gap-2"><code className="rounded bg-muted px-2 py-1">{pw}</code><Button size="sm" variant="ghost" onClick={() => setPw(null)}>Hide</Button></div>
+                  : acc.has_password && <Button size="sm" variant="outline" onClick={() => reveal.mutate(undefined)}><Eye className="mr-1 h-4 w-4" /> Show saved password (logged)</Button>
+              ) : <span className="text-xs text-muted-foreground">Turn on two-step sign-in to view or change the saved password.</span>}
+            </div>
+          </section>
+
+          <section className="rounded-lg border bg-card p-4">
+            <h2 className="font-medium">What should happen to this account?</h2>
+            <div className="mt-3 grid gap-2 md:grid-cols-2">
+              {Object.entries(ACTIONS).filter(([k]) => k !== "undecided").map(([k, v]) => (
+                <button key={k} onClick={() => patch.mutate({ chosen_action: k, status: k === "ignore" ? "ignored" : acc.status === "new" || acc.status === "ignored" ? "reviewed" : acc.status })}
+                  className={cn("rounded-md border p-3 text-left text-sm hover:bg-muted/40", acc.chosen_action === k && "border-primary ring-1 ring-primary")}>
+                  <div className="font-medium">{v.label}</div><div className="text-muted-foreground">{v.help}</div>
+                </button>
+              ))}
+            </div>
+          </section>
+
+          {auto && (
+            <section className="rounded-lg border bg-card p-4">
+              <h2 className="font-medium">How DeleteMe will do it</h2>
+              <PlanSteps action={acc.chosen_action} acc={acc} automated={automated} />
+              {automated ? (
+                <div className="mt-4 space-y-3">
+                  <div className="flex items-center gap-2 text-sm"><Bot className="h-4 w-4 text-primary" /> DeleteMe can do this automatically in a browser you can watch.
+                    {!ent.has("automation_runs") && <Link to="/billing" className="underline">Automated runs aren't in your plan.</Link>}</div>
+                  {validApproval ? (
+                    <div className="rounded-md bg-emerald-50 p-3 text-sm">
+                      Approved {format(new Date(validApproval.approved_at), "PP")}{validApproval.unattended ? ", may run without you" : ", you watch the run"}, until {format(new Date(validApproval.expires_at), "PP")}.
+                      <button className="ml-2 underline" onClick={() => revoke.mutate(validApproval.id)}>Withdraw</button>
+                    </div>
+                  ) : (
+                    <Button onClick={() => setApproveOpen(true)} variant={auto === "delete_account" ? "destructive" : "default"}>Review and approve: {WORDS[auto]} on {acc.site_name}</Button>
+                  )}
+                  {validApproval && !active && (
+                    <RequireTwoStep what="use your saved password">
+                      <Button onClick={() => start.mutate(undefined)} disabled={start.isPending}><MonitorPlay className="mr-1 h-4 w-4" /> Start now and watch</Button>
+                    </RequireTwoStep>
+                  )}
+                  {active && <LiveRun r={active} site={acc.site_name} onAction={(action) => runAction.mutate({ action, run_item_id: active.id })} />}
+                </div>
+              ) : (
+                <Assisted acc={acc} onResolve={(o) => resolve.mutate(o)} />
+              )}
+              <div className="mt-4 border-t pt-3 text-sm">
+                <button className="inline-flex items-center gap-1 underline" onClick={() => setLetterOpen(true)}><FileText className="h-4 w-4" /> Send a privacy law request instead</button>
+                <span className="text-muted-foreground"> (for sites with no delete option, or that ignore you)</span>
+              </div>
+            </section>
+          )}
+
+          <section className="rounded-lg border bg-card p-4">
+            <h2 className="font-medium">History</h2>
+            <ul className="mt-2 space-y-2 text-sm">
+              {events.data?.map((e) => <li key={e.id} className="flex gap-3"><span className="w-36 shrink-0 text-muted-foreground">{format(new Date(e.created_at), "PP p")}</span><span>{e.message}</span></li>)}
+              {!events.data?.length && <li className="text-muted-foreground">Nothing yet.</li>}
+            </ul>
+          </section>
+        </div>
+
+        <aside className="space-y-4">
+          <section className="rounded-lg border bg-card p-4 text-sm">
+            <h2 className="font-medium">About this site</h2>
+            <dl className="mt-2 space-y-1">
+              <div><dt className="inline text-muted-foreground">Deletion: </dt><dd className="inline">{acc.difficulty ? DIFFICULTY[acc.difficulty] : "Unknown"}</dd></div>
+              {acc.grace_period_days && <div><dt className="inline text-muted-foreground">Can be undone for: </dt><dd className="inline">{acc.grace_period_days} days after deleting</dd></div>}
+              {acc.deactivates_only && <div className="text-amber-800">This site only deactivates accounts; a privacy request may be needed for full deletion.</div>}
+              {acc.last_used_at && <div><dt className="inline text-muted-foreground">Last activity seen: </dt><dd className="inline">{format(new Date(acc.last_used_at), "PP")}</dd></div>}
+            </dl>
+            {acc.delete_url && <a href={acc.delete_url} target="_blank" rel="noreferrer" className="mt-2 inline-flex items-center gap-1 text-primary underline">Site's delete page <ExternalLink className="h-3 w-3" /></a>}
+          </section>
+          {acc.chosen_action === "remove_data" && automated && (
+            <section className="rounded-lg border bg-card p-4 text-sm">
+              <label className="flex items-center justify-between gap-2"><span>Scheduled runs may remove data here without me</span>
+                <Switch checked={acc.unattended_ok} onCheckedChange={(v) => patch.mutate({ unattended_ok: v })} /></label>
+            </section>
+          )}
+          <section className="rounded-lg border bg-card p-4 text-sm">
+            <Label>Notes</Label>
+            <Textarea defaultValue={acc.notes ?? ""} onBlur={(e) => e.target.value !== (acc.notes ?? "") && patch.mutate({ notes: e.target.value })} rows={4} />
+          </section>
+          {runs.data?.some((r) => r.error) && (
+            <section className="rounded-lg border bg-card p-4 text-sm">
+              <h2 className="font-medium">Earlier runs</h2>
+              <ul className="mt-2 space-y-1">{runs.data.filter((r) => r.error).map((r) => <li key={r.id}>{format(new Date(r.queued_at), "PP")}: {r.error}</li>)}</ul>
+            </section>
+          )}
+        </aside>
+      </div>
+
+      {auto && <ApproveDialog open={approveOpen} onOpenChange={setApproveOpen} acc={acc} action={auto} canUnattended={auto !== "delete_account" || ent.has("unattended_deletions")} />}
+      <LetterDialog open={letterOpen} onOpenChange={setLetterOpen} accountId={acc.id} gas={(gas.data ?? []).filter((g) => g.gmail_connected_at)} />
+    </div>
+  );
+}
+
+function PlanSteps({ action, acc, automated }: { action: string; acc: Detail; automated: boolean }) {
+  const steps = action === "delete"
+    ? ["Download a copy of your data, if the site offers one", "Cancel any paid subscription and remove saved cards and addresses",
+      "Change the password to a random one, so the old leaked one stops working even if deletion stalls", `Delete the account${acc.grace_period_days ? ` (the site keeps it ${acc.grace_period_days} days before it's gone for good)` : ""}`,
+      "Check that sign-in now fails, and keep the confirmation as evidence"]
+    : action === "remove_data"
+    ? ["Remove phone number, home address and birthday from the profile", "Remove saved cards and addresses", "Turn off marketing emails and data sharing", "Keep a record of what was removed"]
+    : ["Change the password to a new random one (saved in your vault)", "Check for two-step sign-in options and show you how to turn them on"];
+  return (
+    <ol className="mt-2 list-decimal space-y-1 pl-5 text-sm">
+      {steps.map((s) => <li key={s}>{s}</li>)}
+      {!automated && <li className="list-none text-muted-foreground">You'll do these with guided steps; DeleteMe can't sign in for you on this site yet.</li>}
+    </ol>
+  );
+}
+
+function ApproveDialog({ open, onOpenChange, acc, action, canUnattended }: { open: boolean; onOpenChange: (o: boolean) => void; acc: Detail; action: string; canUnattended: boolean }) {
+  const [typed, setTyped] = useState("");
+  const [unattended, setUnattended] = useState(false);
+  const [tos, setTos] = useState(false);
+  const del = action === "delete_account";
+  const approve = useSave(() => fn("automation", { action: "approve", account_id: acc.id, action_type: action, typed_confirmation: typed, unattended }), ["approvals", "events"], "Approved");
+  const okTyped = !del || typed.trim().toLowerCase() === acc.site_name.trim().toLowerCase();
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent>
+        <DialogHeader>
+          <DialogTitle>{WORDS[action]} on {acc.site_name}?</DialogTitle>
+          <DialogDescription asChild>
+            <div className="space-y-2 text-sm">
+              <p>Account: <strong>{acc.username || "(no username)"}</strong> on <strong>{acc.domain}</strong>.</p>
+              {del ? <p className="font-medium text-destructive"><AlertTriangle className="mr-1 inline h-4 w-4" />Deleting can't be undone{acc.grace_period_days ? ` after ${acc.grace_period_days} days` : ""}. Anything you bought, saved or uploaded there will be gone.</p>
+                : <p>This can be undone by editing your profile on the site again.</p>}
+              <p>DeleteMe will sign in with your saved password in a private browser. Before the site's final button, it stops and waits for your OK unless you let it run without you.</p>
+            </div>
+          </DialogDescription>
+        </DialogHeader>
+        <div className="space-y-3">
+          {del && <div><Label>Type <strong>{acc.site_name}</strong> to confirm</Label><Input value={typed} onChange={(e) => setTyped(e.target.value)} autoComplete="off" /></div>}
+          <label className="flex items-start gap-2 text-sm"><Checkbox checked={tos} onCheckedChange={(v) => setTos(v === true)} className="mt-0.5" />
+            <span>I understand some sites don't allow automated sign-ins and may lock or flag the account.</span></label>
+          {canUnattended && <label className="flex items-start gap-2 text-sm"><Checkbox checked={unattended} onCheckedChange={(v) => setUnattended(v === true)} className="mt-0.5" />
+            <span>Let scheduled runs do this without me watching (for 30 days). Only possible once DeleteMe's steps for this site have worked before.</span></label>}
+        </div>
+        <DialogFooter>
+          <Button variant="outline" onClick={() => onOpenChange(false)}>Cancel</Button>
+          <Button variant={del ? "destructive" : "default"} disabled={!okTyped || !tos || approve.isPending}
+            onClick={() => approve.mutate(undefined, { onSuccess: () => onOpenChange(false) })}>Approve: {WORDS[action].toLowerCase()} on {acc.site_name}</Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+function LiveRun({ r, site, onAction }: { r: RunItem; site: string; onAction: (a: "final_ok" | "stop") => void }) {
+  return (
+    <div className={cn("rounded-md border p-3 text-sm", r.status === "needs_you" || r.status === "waiting_final_ok" ? "border-amber-300 bg-amber-50" : "bg-muted/40")}>
+      <div className="font-medium">{r.status === "queued" ? "Waiting to start…" : r.status === "waiting_final_ok" ? `Ready for the final step on ${site}` : r.status === "needs_you" ? `${site} needs you` : "Running"}</div>
+      {r.current_step && <p className="mt-1">Now: {r.current_step}</p>}
+      {r.needs_you_reason === "mfa" && <p className="mt-1">Enter the sign-in code the site sent you, in the live view.</p>}
+      {r.needs_you_reason === "captcha" && <p className="mt-1">Solve the CAPTCHA in the live view.</p>}
+      <div className="mt-2 flex flex-wrap gap-2">
+        {r.live_view_url && <Button size="sm" variant="outline" asChild><a href={r.live_view_url} target="_blank" rel="noreferrer"><MonitorPlay className="mr-1 h-4 w-4" /> Open live view</a></Button>}
+        {r.status === "waiting_final_ok" && <Button size="sm" variant="destructive" onClick={() => onAction("final_ok")}><Hand className="mr-1 h-4 w-4" /> OK: press the final button</Button>}
+        <Button size="sm" variant="ghost" onClick={() => onAction("stop")}><Square className="mr-1 h-4 w-4" /> Stop now</Button>
+      </div>
+    </div>
+  );
+}
+
+function Assisted({ acc, onResolve }: { acc: Detail; onResolve: (o: string) => void }) {
+  return (
+    <div className="mt-4 space-y-3 text-sm">
+      <div className="rounded-md bg-muted/40 p-3">
+        <div className="font-medium">Guided steps</div>
+        {acc.directory_notes && <p className="mt-1">{acc.directory_notes}</p>}
+        <ol className="mt-2 list-decimal space-y-1 pl-5">
+          <li>{acc.delete_url ? <a href={acc.delete_url} target="_blank" rel="noreferrer" className="underline">Open {acc.site_name}'s delete page</a> : <a href={acc.url ?? `https://${acc.domain}`} target="_blank" rel="noreferrer" className="underline">Open {acc.site_name}</a>} and sign in{acc.has_password ? " (your saved password is on this page)" : ""}.</li>
+          <li>Follow the steps above, then come back and record what happened.</li>
+        </ol>
+      </div>
+      <div className="flex flex-wrap gap-2">
+        <Button size="sm" onClick={() => onResolve("done")}>It's done</Button>
+        <Button size="sm" variant="outline" onClick={() => onResolve("deactivated")}>Only deactivated</Button>
+        <Button size="sm" variant="outline" onClick={() => onResolve("not_possible")}>Not possible</Button>
+      </div>
+    </div>
+  );
+}
+
+function LetterDialog({ open, onOpenChange, accountId, gas }: { open: boolean; onOpenChange: (o: boolean) => void; accountId: string; gas: { id: string; label: string }[] }) {
+  const preview = useRows<{ subject: string; body: string; recipient: string; law: string; recipient_guessed: boolean }>(["letter", accountId], () =>
+    fn("google", { action: "letter_preview", account_id: accountId }).then((data) => ({ data, error: null })), open);
+  const [edits, setEdits] = useState<{ recipient?: string; subject?: string; body?: string }>({});
+  const create = useSave(async (draftIn?: string) => {
+    const row = await fn<{ id: string }>("google", { action: "letter_create", account_id: accountId, ...edits });
+    if (draftIn) {
+      const r = await fn<{ gmail_url: string }>("google", { action: "letter_draft", request_id: row.id, google_account_id: draftIn });
+      window.open(r.gmail_url, "_blank");
+    }
+  }, ["privacy_requests", "events"], "Request saved");
+  const p = preview.data;
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent className="max-w-2xl">
+        <DialogHeader><DialogTitle>Privacy law request</DialogTitle>
+          <DialogDescription>{p ? `Using ${p.law === "gdpr" ? "GDPR" : p.law === "ccpa" ? "CCPA/CPRA" : p.law === "state" ? "your state's privacy law" : "a general request (no law applies where you live)"}. Edit anything before saving. Templates, not legal advice.` : "Preparing…"}</DialogDescription></DialogHeader>
+        {p && (
+          <div className="space-y-2">
+            <div><Label>To</Label><Input defaultValue={p.recipient} onChange={(e) => setEdits({ ...edits, recipient: e.target.value })} />
+              {p.recipient_guessed && <p className="text-xs text-amber-800">This address is a guess. Check the site's privacy policy for the right one.</p>}</div>
+            <div><Label>Subject</Label><Input defaultValue={p.subject} onChange={(e) => setEdits({ ...edits, subject: e.target.value })} /></div>
+            <div><Label>Letter</Label><Textarea defaultValue={p.body} rows={12} onChange={(e) => setEdits({ ...edits, body: e.target.value })} /></div>
+          </div>
+        )}
+        <DialogFooter className="flex-wrap gap-2">
+          <Button variant="outline" onClick={() => create.mutate(undefined, { onSuccess: () => onOpenChange(false) })} disabled={!p}>Save (I'll send it myself)</Button>
+          {gas.map((g) => <Button key={g.id} onClick={() => create.mutate(g.id, { onSuccess: () => onOpenChange(false) })} disabled={!p}>Save as draft in {g.label} Gmail</Button>)}
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}

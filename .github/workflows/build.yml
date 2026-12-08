@@ -1,0 +1,36 @@
+name: Build check
+
+# Pull requests only (Actions minutes are limited, and each job bills at least a minute,
+# so everything runs in one job): lint, unit tests, build, type-check the edge functions
+# and the runner, then apply all migrations and run the SQL security tests.
+on:
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+      - uses: denoland/setup-deno@v2
+        with:
+          deno-version: v2.x
+      - run: bun install --frozen-lockfile
+      - run: bun run lint
+      - run: bun run test
+      - run: bun run build
+      - name: Type-check edge functions
+        working-directory: supabase/functions
+        run: |
+          echo '{"nodeModulesDir":"auto"}' > deno.json
+          for f in */index.ts; do deno check "$f"; done
+      - name: Type-check runner
+        working-directory: runner
+        run: bun install && bunx tsc --noEmit
+      - name: Migrations and SQL tests
+        run: |
+          cp -r "$GITHUB_WORKSPACE" /tmp/repo
+          rm -rf /tmp/repo/node_modules /tmp/repo/runner/node_modules
+          sudo chown -R postgres /tmp/repo
+          sudo -u postgres bash /tmp/repo/scripts/test-migrations.sh

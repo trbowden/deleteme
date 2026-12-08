@@ -1,0 +1,85 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  :root {
+    --background: 210 33% 98%;
+    --foreground: 222 35% 14%;
+    --card: 0 0% 100%;
+    --card-foreground: 222 35% 14%;
+    --popover: 0 0% 100%;
+    --popover-foreground: 222 35% 14%;
+    --primary: 221 70% 42%;
+    --primary-foreground: 210 40% 98%;
+    --secondary: 214 32% 93%;
+    --secondary-foreground: 222 35% 14%;
+    --muted: 214 30% 94%;
+    --muted-foreground: 218 12% 42%;
+    --accent: 214 60% 93%;
+    --accent-foreground: 221 70% 30%;
+    --warning: 42 96% 52%;
+    --warning-foreground: 222 35% 14%;
+    --destructive: 0 72% 48%;
+    --destructive-foreground: 0 0% 100%;
+    --border: 214 24% 87%;
+    --input: 214 24% 84%;
+    --ring: 221 70% 42%;
+    --radius: 0.625rem;
+    --sidebar-background: 222 40% 14%;
+    --sidebar-foreground: 214 30% 88%;
+    --sidebar-primary: 199 85% 60%;
+    --sidebar-primary-foreground: 222 40% 10%;
+    --sidebar-accent: 222 32% 21%;
+    --sidebar-accent-foreground: 214 30% 94%;
+    --sidebar-border: 222 28% 24%;
+    --sidebar-ring: 199 85% 60%;
+    --emerald: 150 50% 32%;
+    --emerald-light: 150 40% 92%;
+  }
+  .dark {
+    --background: 25 20% 8%;
+    --foreground: 34 25% 90%;
+    --card: 25 20% 11%;
+    --card-foreground: 34 25% 90%;
+    --popover: 25 20% 11%;
+    --popover-foreground: 34 25% 90%;
+    --primary: 32 65% 58%;
+    --primary-foreground: 25 30% 10%;
+    --secondary: 25 15% 18%;
+    --secondary-foreground: 34 25% 90%;
+    --muted: 25 15% 18%;
+    --muted-foreground: 30 12% 62%;
+    --accent: 25 20% 20%;
+    --accent-foreground: 32 65% 70%;
+    --destructive: 0 62% 45%;
+    --destructive-foreground: 0 0% 100%;
+    --border: 25 15% 22%;
+    --input: 25 15% 24%;
+    --ring: 32 65% 58%;
+  }
+  * { @apply border-border; }
+  body { @apply bg-background text-foreground antialiased; font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif; }
+}
+
+.print-only { display: none; }
+.print-area { display: none; }
+@media print {
+  /* Distribution: only the packing lists chosen to print, one per page */
+  body.printing #root, body.printing [data-sonner-toaster] { display: none !important; }
+  /* a slip printed from an open modal (bank deposit): leave the modal off the page */
+  body.printing [role="dialog"], body.printing .fixed.inset-0 { display: none !important; }
+  body.printing .print-area { display: block !important; color: black; }
+  .slip-page { break-after: page; }
+  .slip-page:last-child { break-after: auto; }
+  .no-print { display: none !important; }
+  .print-only { display: block !important; }
+  body { background: white; }
+  /* printing an open modal (packing lists): only the modal, laid out as a page */
+  body.print-modal #root, body.print-modal .fixed.inset-0 { display: none !important; }
+  body.print-modal [role="dialog"] {
+    position: static !important; transform: none !important; max-width: none !important; max-height: none !important;
+    width: 100% !important; overflow: visible !important; border: none !important; box-shadow: none !important; animation: none !important;
+  }
+  body.print-modal [role="dialog"] > button.absolute { display: none !important; }
+}

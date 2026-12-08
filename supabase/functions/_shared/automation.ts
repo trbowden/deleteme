@@ -1,0 +1,146 @@
+// Automated sign-in runs: checks before anything starts, and the hand-off to the runner
+// (a Cloudflare Worker using Browser Run; see runner/). Nothing destructive runs without a
+// valid approval for that exact site, action and recipe version.
+import type { SupabaseClient } from "npm:@supabase/supabase-js@2";
+import { notify } from "./notify.ts";
+import { logEvent } from "./events.ts";
+
+export type AutoAction = "remove_data" | "export_data" | "change_password" | "delete_account";
+
+export const ACTION_FOR_CHOICE: Record<string, AutoAction | undefined> = {
+  delete: "delete_account",
+  remove_data: "remove_data",
+  keep_secure: "change_password",
+};
+
+export const ACTION_WORDS: Record<AutoAction, string> = {
+  remove_data: "remove your personal data from",
+  export_data: "download your data from",
+  change_password: "change the password on",
+  delete_account: "delete your account on",
+};
+
+export interface QueueResult {
+  ok: boolean;
+  run_item_id?: string;
+  tier?: "automated" | "assisted" | "letter";
+  reason?: string;
+}
+
+export async function monthlyRunsLeft(admin: SupabaseClient, userId: string): Promise<number> {
+  const { data: on } = await admin.rpc("has_feature", { p_user: userId, p_feature: "automation_runs" });
+  if (!on) return 0;
+  const { data: lim } = await admin.rpc("feature_limit", { p_user: userId, p_feature: "automation_runs" });
+  if (lim == null) return Infinity;
+  const start = new Date();
+  start.setUTCDate(1);
+  start.setUTCHours(0, 0, 0, 0);
+  const { count } = await admin.from("run_items").select("id", { count: "exact", head: true })
+    .eq("user_id", userId).eq("tier", "automated").gte("queued_at", start.toISOString());
+  return Math.max(0, Number(lim) - (count ?? 0));
+}
+
+async function needsYou(admin: SupabaseClient, userId: string, account: { id: string; site_name: string }, reason: string, text: string, runId?: string, tier: "automated" | "assisted" = "assisted", action = "delete_account"): Promise<QueueResult> {
+  const { data: item } = await admin.from("run_items").insert({
+    run_id: runId ?? null, user_id: userId, account_id: account.id, action, tier, status: "needs_you", needs_you_reason: reason,
+  }).select("id").single();
+  await admin.from("accounts").update({ status: "needs_you", status_reason: text }).eq("id", account.id);
+  await notify(admin, userId, { kind: "needs_you", title: `${account.site_name} needs you`, body: text, link: `/accounts/${account.id}`, urgent: reason !== "assisted" });
+  return { ok: false, run_item_id: item?.id, tier, reason: `${account.site_name}: ${text}` };
+}
+
+export async function queueAutomation(
+  admin: SupabaseClient,
+  userId: string,
+  accountId: string,
+  opts: { runId?: string; unattended: boolean; delaySeconds?: number },
+): Promise<QueueResult> {
+  const { data: account } = await admin.from("accounts").select("id, site_name, domain, chosen_action, unattended_ok, has_password")
+    .eq("id", accountId).eq("user_id", userId).maybeSingle();
+  if (!account) return { ok: false, reason: "Account not found" };
+  const action = ACTION_FOR_CHOICE[account.chosen_action];
+  if (!action) return { ok: false, reason: `${account.site_name}: choose an action first` };
+  if (action === "change_password") {
+    const { data: rot } = await admin.rpc("has_feature", { p_user: userId, p_feature: "password_rotation" });
+    if (!rot) return { ok: false, reason: `${account.site_name}: password rotation isn't in your plan` };
+  }
+
+  const { data: recipe } = await admin.from("recipes").select("id, checksum").eq("domain", account.domain).eq("action", action).eq("status", "active")
+    .order("version", { ascending: false }).limit(1).maybeSingle();
+  if (!recipe) {
+    return needsYou(admin, userId, account, "assisted",
+      `DeleteMe can't do this automatically yet. Guided steps and a direct link are ready for you.`, opts.runId, "assisted", action);
+  }
+  if (!account.has_password) {
+    return needsYou(admin, userId, account, "password", "Add the password for this account so DeleteMe can sign in.", opts.runId, "automated", action);
+  }
+  if ((await monthlyRunsLeft(admin, userId)) <= 0) {
+    return needsYou(admin, userId, account, "quota", "You've used this month's automated runs. Upgrade or use the guided steps.", opts.runId, "assisted", action);
+  }
+
+  const { data: approval } = await admin.from("approvals").select("id, unattended, recipe_checksum")
+    .eq("user_id", userId).eq("account_id", accountId).eq("action", action).is("used_at", null).is("revoked_at", null)
+    .gt("expires_at", new Date().toISOString()).order("approved_at", { ascending: false }).limit(1).maybeSingle();
+  if (!approval) {
+    return needsYou(admin, userId, account, "approval", `Confirm that DeleteMe may ${ACTION_WORDS[action]} ${account.site_name}.`, opts.runId, "automated", action);
+  }
+  if (approval.recipe_checksum && approval.recipe_checksum !== recipe.checksum) {
+    return needsYou(admin, userId, account, "approval", `DeleteMe's steps for ${account.site_name} changed since you approved. Please confirm again.`, opts.runId, "automated", action);
+  }
+  if (opts.unattended) {
+    const unattendedAllowed = action === "delete_account"
+      ? approval.unattended && (await admin.rpc("has_feature", { p_user: userId, p_feature: "unattended_deletions" })).data
+      : approval.unattended || account.unattended_ok;
+    if (!unattendedAllowed) {
+      return needsYou(admin, userId, account, "watch", `This run needs you to watch it. Start it from ${account.site_name}'s page when you're ready.`, opts.runId, "automated", action);
+    }
+  }
+
+  const { data: item, error } = await admin.from("run_items").insert({
+    run_id: opts.runId ?? null, user_id: userId, account_id: accountId, action, tier: "automated",
+    recipe_id: recipe.id, approval_id: approval.id, status: "queued",
+  }).select("id").single();
+  if (error) throw error;
+  await admin.from("accounts").update({ status: "in_progress", status_reason: null }).eq("id", accountId);
+  await logEvent(admin, userId, accountId, "run_queued", `Queued: ${ACTION_WORDS[action]} ${account.site_name}${opts.unattended ? " (pre-approved)" : ""}`, { run_item_id: item.id });
+  const dispatched = await dispatchToRunner(item.id, opts.delaySeconds ?? 0, !opts.unattended);
+  if (!dispatched) {
+    await admin.from("run_items").update({ status: "failed", error: "The automation service isn't set up yet", finished_at: new Date().toISOString() }).eq("id", item.id);
+    await admin.from("accounts").update({ status: "failed", status_reason: "The automation service isn't set up yet" }).eq("id", accountId);
+    return { ok: false, run_item_id: item.id, tier: "automated", reason: `${account.site_name}: the automation service isn't set up yet` };
+  }
+  return { ok: true, run_item_id: item.id, tier: "automated" };
+}
+
+/** Tells the runner Worker to start. Signed with RUNNER_SECRET (HMAC-SHA256 over the body). */
+export async function dispatchToRunner(runItemId: string, delaySeconds: number, watched: boolean): Promise<boolean> {
+  const url = Deno.env.get("RUNNER_URL");
+  const secret = Deno.env.get("RUNNER_SECRET");
+  if (!url || !secret) return false;
+  const body = JSON.stringify({ run_item_id: runItemId, delay_seconds: delaySeconds, watched, at: Date.now() });
+  const res = await fetch(`${url.replace(/\/$/, "")}/start`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "x-signature": await hmacHex(secret, body) },
+    body,
+  });
+  if (!res.ok) console.error("runner start", res.status, await res.text());
+  return res.ok;
+}
+
+export async function hmacHex(secret: string, body: string): Promise<string> {
+  const k = await crypto.subtle.importKey("raw", new TextEncoder().encode(secret), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+  const mac = new Uint8Array(await crypto.subtle.sign("HMAC", k, new TextEncoder().encode(body)));
+  return Array.from(mac, (b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+/** A long random password for rotations: 24 characters from letters, digits and safe symbols. */
+export function newPassword(): string {
+  const chars = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789!@#%^*-_=+";
+  const bytes = crypto.getRandomValues(new Uint8Array(48));
+  let out = "";
+  for (const b of bytes) {
+    if (b < 256 - (256 % chars.length)) out += chars[b % chars.length];
+    if (out.length === 24) break;
+  }
+  return out.length === 24 ? out : newPassword();
+}

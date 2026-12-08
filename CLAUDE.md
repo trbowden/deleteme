@@ -1,0 +1,23 @@
+# DeleteMe: working rules
+
+Account clean-up service at deleteme.marketplatformpro.com. Owner: Tim. See README.md for the stack and setup.
+
+## The owner's rule
+
+If there is any doubt about what to do, ask Tim before doing it. This covers scope, money, user data,
+automated actions on other sites, and anything hard to undo.
+
+## Rules
+
+- `main` is production: every push deploys the site, functions, migrations and runner. Work on a branch and
+  merge through a pull request once `Build check` passes. `Build check` runs on pull requests only (Actions minutes are limited).
+- Schema changes go in a new file in `supabase/migrations/`, with SQL tests in `supabase/tests/`.
+  Run `scripts/test-migrations.sh` before pushing.
+- Security lives in the database (row-level security). Ciphertext tables have no user policies; only functions read them.
+- Every edge function checks its caller with `requireUser` / `requireCron` from `_shared/auth.ts`.
+  Anything that stores, shows or uses a password requires aal2.
+- Never put secrets in code, commits or chat. Tim enters them in the Supabase, GitHub or Cloudflare dashboards.
+- Never commit password exports (`*.csv`) or real user data.
+- Automated deletion only with a typed per-site approval, an active recipe that has succeeded with someone
+  watching, and a matching recipe checksum. DeleteMe never sends deletion letters itself; the user sends them.
+- Shared logic used by both the website and functions lives in `supabase/functions/_shared/` as pure TypeScript.

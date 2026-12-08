@@ -1,0 +1,44 @@
+project_id = "deleteme"
+
+# Each function checks its caller itself (supabase/functions/_shared/auth.ts), so the
+# gateway's legacy JWT check is off; it does not work with the new API keys.
+[functions.vault]
+verify_jwt = false
+
+[functions.billing]
+verify_jwt = false
+
+# Public: every event is checked against STRIPE_WEBHOOK_SECRET.
+[functions.stripe-webhook]
+verify_jwt = false
+
+# pg_cron (x-cron-token) and signed-in users.
+[functions.jobs]
+verify_jwt = false
+
+# Signed-in users and the runner Worker (x-runner-secret).
+[functions.automation]
+verify_jwt = false
+
+# Google sends the user back here (GET) after approving Gmail access.
+[functions.google]
+verify_jwt = false
+
+# Auth settings below document the intended project setup. They apply to a local stack;
+# in the hosted project they are set in the dashboard (see README).
+[auth]
+site_url = "https://deleteme.marketplatformpro.com"
+additional_redirect_urls = ["https://deleteme.marketplatformpro.com/auth/callback", "http://localhost:8080/auth/callback"]
+enable_signup = true
+minimum_password_length = 12
+
+[auth.email]
+enable_signup = true
+enable_confirmations = true
+
+[auth.mfa]
+max_enrolled_factors = 5
+
+[auth.mfa.totp]
+enroll_enabled = true
+verify_enabled = true
