@@ -122,3 +122,11 @@ do $$ begin
   end;
 end $$;
 reset role;
+
+-- a direct database session (no token, like the SQL Editor) can grant admin
+select set_config('request.jwt.claim.sub', '', false), set_config('request.jwt.claim.role', '', false);
+update public.profiles set is_admin = true where id = '00000000-0000-0000-0000-00000000000a';
+do $$ begin
+  assert (select is_admin from public.profiles where id = '00000000-0000-0000-0000-00000000000a'), 'SQL editor can grant admin';
+end $$;
+update public.profiles set is_admin = false where id = '00000000-0000-0000-0000-00000000000a';
