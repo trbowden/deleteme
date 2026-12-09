@@ -5,6 +5,7 @@
 //   set_admin     { user_id, on }
 //   suspend       { user_id, on, reason? }       blocks sign-in (auth ban) and pauses their schedules
 //   resend_confirmation { user_id }
+//   reset_two_step { user_id }                    removes their authenticator entries (lost phone)
 //   delete_user   { user_id, confirm_email }     cancels Stripe, deletes the login and all their data
 // Never returns or touches saved passwords.
 import type { SupabaseClient } from "npm:@supabase/supabase-js@2";
@@ -131,6 +132,20 @@ serve(async (req, body) => {
     if (error) throw error;
     await admin.from("profiles").update(on ? { suspended_at: new Date().toISOString(), suspended_reason: reason } : { suspended_at: null, suspended_reason: null }).eq("id", id);
     await logEvent(admin, id, null, "admin", on ? `Account suspended${reason ? `: ${reason}` : ""}` : "Account restored");
+    return { ok: true };
+  }
+
+  if (action === "reset_two_step") {
+    // For someone who lost their phone: removes their authenticator entries so they can set it up again.
+    // Their saved passwords stay encrypted and can't be shown until they turn two-step on again.
+    if (id === user.id) throw new HttpError(400, "Ask another admin to reset your own two-step sign-in");
+    const { data, error } = await admin.auth.admin.mfa.listFactors({ userId: id });
+    if (error) throw error;
+    for (const f of data?.factors ?? []) {
+      const { error: e } = await admin.auth.admin.mfa.deleteFactor({ userId: id, id: f.id });
+      if (e) throw e;
+    }
+    await logEvent(admin, id, null, "admin", "Admin reset two-step sign-in");
     return { ok: true };
   }
 
