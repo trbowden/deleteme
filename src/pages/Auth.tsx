@@ -2,6 +2,7 @@
 import { useEffect, useState, type FormEvent, type ReactNode } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { toast } from "sonner";
+import type { EmailOtpType } from "@supabase/supabase-js";
 import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/lib/auth";
 import { Button } from "@/components/ui/button";
@@ -128,9 +129,24 @@ export function AuthCallback() {
   const [error, setError] = useState<string | null>(null);
   useEffect(() => {
     const code = params.get("code");
+    const tokenHash = params.get("token_hash");
+    const type = params.get("type") as EmailOtpType | null;
     const go = () => nav(params.get("plan") ? `/billing?plan=${params.get("plan")}` : "/dashboard", { replace: true });
-    if (code) {
-      supabase.auth.exchangeCodeForSession(code).then(({ error }) => (error ? setError(error.message) : go()));
+    if (tokenHash && type) {
+      // Links in our email templates carry a token hash. It is only used when this page runs,
+      // so email scanners that open links in advance can't use it up, and any browser works.
+      supabase.auth.verifyOtp({ token_hash: tokenHash, type }).then(({ error }) => {
+        if (error) return setError(error.message);
+        if (type === "recovery") return nav("/reset-password", { replace: true });
+        go();
+      });
+    } else if (code) {
+      // supabase-js already exchanges ?code while it starts up (detectSessionInUrl); a second exchange
+      // fails, so only exchange here when start-up didn't produce a session.
+      supabase.auth.getSession().then(({ data }) => {
+        if (data.session) return go();
+        supabase.auth.exchangeCodeForSession(code).then(({ error }) => (error ? setError(error.message) : go()));
+      });
     } else {
       supabase.auth.getSession().then(({ data }) => (data.session ? go() : setError(params.get("error_description") ?? "This link has expired.")));
     }
