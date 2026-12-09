@@ -1,6 +1,7 @@
 name: Deploy runner
 
 # main -> Cloudflare Worker "deleteme-runner" (Browser Run + Workflows), only when runner/ changes.
+# Off until the repository variable RUNNER_ENABLED is 'true' (set once Browser Run is set up).
 # Its secrets (RUNNER_SECRET, SUPABASE_FN_URL) are entered once with `wrangler secret put` or the dashboard.
 on:
   push:
@@ -15,7 +16,7 @@ concurrency:
 jobs:
   deploy:
     runs-on: ubuntu-latest
-    if: github.ref_name == 'main' && vars.SUPABASE_PROJECT_REF != ''
+    if: github.ref_name == 'main' && vars.RUNNER_ENABLED == 'true'
     defaults:
       run:
         working-directory: runner
