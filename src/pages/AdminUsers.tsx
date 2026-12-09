@@ -160,6 +160,9 @@ function UserSheet({ id, onClose }: { id: string; onClose: () => void }) {
 
             <section className="space-y-2 rounded-lg border p-3">
               <div className="font-medium">Access</div>
+              {x.mfa && <Confirm trigger={<Button size="sm" variant="outline" disabled={busy}>Reset two-step sign-in</Button>} destructive
+                title="Reset two-step sign-in?" body="Use this only when the person has lost their phone and you're sure it's really them. Their authenticator entry is removed; they sign in with their password and set two-step up again before passwords can be shown."
+                confirm="Reset" onConfirm={() => act({ action: "reset_two_step" }, "Two-step sign-in reset")} />}
               {!x.confirmed && <Button size="sm" variant="outline" disabled={busy} onClick={() => act({ action: "resend_confirmation" }, "Confirmation email sent")}>Resend confirmation email</Button>}
               <div className="flex items-center justify-between gap-2">
                 <span>{x.profile.is_admin ? "Admin" : "Not an admin"}</span>

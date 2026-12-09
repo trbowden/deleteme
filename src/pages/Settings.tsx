@@ -182,9 +182,9 @@ export default function Settings() {
         </RequireTwoStep>
       </Section>
 
-      <Section title="Two-step sign-in" help="Needed to save or show passwords and to approve deletions.">
+      <Section title="Two-step sign-in" help="After your password, DeleteMe asks for a 6-digit code from a free authenticator app on your phone, so a stolen password alone can't get in. Needed to save or show passwords and to approve deletions. No text messages; works without a signal.">
         <Row label={mfa === "aal2" || mfa === "enrolled_aal1" ? "On" : "Off"}>
-          <Button size="sm" variant="outline" asChild><Link to="/two-step">{mfa === "none" ? "Turn on" : "Manage"}</Link></Button>
+          <Button size="sm" variant={mfa === "none" ? "default" : "outline"} asChild><Link to="/two-step">{mfa === "none" ? "Turn on (step-by-step guide)" : "Manage or set up on a new phone"}</Link></Button>
         </Row>
       </Section>
 
