@@ -130,3 +130,25 @@ do $$ begin
   assert (select is_admin from public.profiles where id = '00000000-0000-0000-0000-00000000000a'), 'SQL editor can grant admin';
 end $$;
 update public.profiles set is_admin = false where id = '00000000-0000-0000-0000-00000000000a';
+
+-- comp plans win while they last; users can't suspend-proof themselves
+update public.subscriptions set plan_id = 'free', status = 'active', comp_plan_id = 'pro', comp_until = now() + interval '1 day'
+ where user_id = '00000000-0000-0000-0000-00000000000a';
+do $$ begin
+  assert public.effective_plan('00000000-0000-0000-0000-00000000000a') = 'pro', 'comp plan applies';
+end $$;
+update public.subscriptions set comp_until = now() - interval '1 day' where user_id = '00000000-0000-0000-0000-00000000000a';
+do $$ begin
+  assert public.effective_plan('00000000-0000-0000-0000-00000000000a') = 'free', 'expired comp ends';
+end $$;
+update public.subscriptions set comp_plan_id = null, comp_until = null where user_id = '00000000-0000-0000-0000-00000000000a';
+update public.profiles set suspended_at = now() where id = '00000000-0000-0000-0000-00000000000a';
+select null from pg_temp.as_user('00000000-0000-0000-0000-00000000000a');
+set role authenticated;
+update public.profiles set suspended_at = null where id = '00000000-0000-0000-0000-00000000000a';
+reset role;
+do $$ begin
+  assert (select suspended_at from public.profiles where id = '00000000-0000-0000-0000-00000000000a') is not null, 'user cannot lift suspension';
+end $$;
+select set_config('request.jwt.claim.sub', '', false), set_config('request.jwt.claim.role', '', false);
+update public.profiles set suspended_at = null where id = '00000000-0000-0000-0000-00000000000a';

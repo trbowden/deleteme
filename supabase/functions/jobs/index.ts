@@ -28,8 +28,8 @@ async function tick(admin: SupabaseClient) {
     const next = nextRun(s as ScheduleTiming, now);
     await admin.from("schedules").update({ next_run_at: next?.toISOString() ?? null, enabled: next ? true : false }).eq("id", s.id);
   }
-  const { data: due } = await admin.from("schedules").select("*, profiles!inner(schedules_paused)")
-    .eq("enabled", true).eq("profiles.schedules_paused", false).lte("next_run_at", now.toISOString())
+  const { data: due } = await admin.from("schedules").select("*, profiles!inner(schedules_paused, suspended_at)")
+    .eq("enabled", true).eq("profiles.schedules_paused", false).is("profiles.suspended_at", null).lte("next_run_at", now.toISOString())
     .order("next_run_at").limit(20);
   const ran: string[] = [];
   for (const s of due ?? []) {
