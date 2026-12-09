@@ -1,0 +1,124 @@
+-- Row-level security and plan-limit tests. Each block raises if an expectation fails.
+insert into auth.users (id, email, raw_user_meta_data) values
+  ('00000000-0000-0000-0000-00000000000a', 'tim@example.com', '{"full_name":"Tim","country":"us","region":"md","terms_version":"2026-12-08"}'),
+  ('00000000-0000-0000-0000-00000000000b', 'other@example.com', '{}');
+
+do $$ begin
+  assert (select country = 'US' and region = 'MD' and terms_accepted_at is not null and not is_admin
+            from public.profiles where email = 'tim@example.com'), 'profile made from sign-up metadata';
+  assert (select plan_id = 'free' from public.subscriptions where user_id = '00000000-0000-0000-0000-00000000000a'), 'new users start on Free';
+  assert public.effective_plan('00000000-0000-0000-0000-00000000000a') = 'free', 'effective plan free';
+  assert public.has_feature('00000000-0000-0000-0000-00000000000a', 'guided_deletion'), 'free has guided deletion';
+  assert not public.has_feature('00000000-0000-0000-0000-00000000000a', 'unattended_deletions'), 'free lacks unattended deletions';
+  assert public.feature_limit('00000000-0000-0000-0000-00000000000a', 'google_accounts') = 1, 'free allows 1 Google account';
+end $$;
+
+create or replace function pg_temp.as_user(uid text, aal text default 'aal1') returns void language sql as $$
+  select set_config('request.jwt.claim.sub', uid, false), set_config('request.jwt.claim.aal', aal, false),
+         set_config('request.jwt.claim.role', 'authenticated', false);
+$$;
+
+-- user A works with their own data
+select null from pg_temp.as_user('00000000-0000-0000-0000-00000000000a');
+set role authenticated;
+insert into public.google_accounts (user_id, label, email) values ('00000000-0000-0000-0000-00000000000a', 'Personal', 'tim@gmail.com');
+insert into public.accounts (user_id, site_name, domain, username) values ('00000000-0000-0000-0000-00000000000a', 'Dropbox', 'dropbox.com', 'tim@gmail.com');
+update public.accounts set chosen_action = 'delete' where domain = 'dropbox.com';
+do $$ begin
+  assert (select count(*) from public.account_events where kind = 'action_chosen') = 1, 'choice logged';
+  assert (select count(*) from public.my_entitlements) > 10, 'entitlements visible';
+  assert (select active from public.my_entitlements where feature_key = 'guided_deletion'), 'entitlement active';
+end $$;
+-- cannot make self admin, cannot change plan
+update public.profiles set is_admin = true where id = '00000000-0000-0000-0000-00000000000a';
+do $$ begin
+  begin
+    update public.subscriptions set plan_id = 'pro';
+    raise exception 'subscription writable';
+  exception when insufficient_privilege then null;
+  end;
+end $$;
+do $$ begin
+  assert not (select is_admin from public.profiles where id = '00000000-0000-0000-0000-00000000000a'), 'no self-admin';
+  assert public.effective_plan('00000000-0000-0000-0000-00000000000a') = 'free', 'no self-upgrade';
+end $$;
+-- second Google account refused on Free
+do $$ begin
+  begin
+    insert into public.google_accounts (user_id, label, email) values ('00000000-0000-0000-0000-00000000000a', 'Work', 'tim@work.com');
+    raise exception 'limit not enforced';
+  exception when sqlstate 'P0001' then null;
+  end;
+end $$;
+-- secrets tables are closed
+do $$ begin
+  begin
+    perform 1 from public.credentials;
+    raise exception 'credentials readable';
+  exception when insufficient_privilege then null;
+  end;
+  begin
+    perform 1 from public.user_secrets;
+    raise exception 'user_secrets readable';
+  exception when insufficient_privilege then null;
+  end;
+end $$;
+-- approvals cannot be created by the user directly
+do $$ begin
+  begin
+    insert into public.approvals (user_id, account_id, action, typed_confirmation)
+      select user_id, id, 'delete_account', 'Dropbox' from public.accounts limit 1;
+    raise exception 'approval insert allowed';
+  exception when insufficient_privilege then null;
+  end;
+end $$;
+reset role;
+
+-- user B sees nothing of A's
+select null from pg_temp.as_user('00000000-0000-0000-0000-00000000000b');
+set role authenticated;
+do $$ begin
+  assert (select count(*) from public.accounts) = 0, 'B cannot see A accounts';
+  assert (select count(*) from public.google_accounts) = 0, 'B cannot see A google accounts';
+  assert (select count(*) from public.account_events) = 0, 'B cannot see A events';
+  assert (select count(*) from public.profiles) = 1, 'B sees only own profile';
+end $$;
+update public.accounts set status = 'done';
+reset role;
+do $$ begin
+  assert (select status from public.accounts where domain = 'dropbox.com') = 'new', 'B cannot update A';
+end $$;
+
+-- paid plan only counts while active
+update public.subscriptions set plan_id = 'pro', status = 'past_due' where user_id = '00000000-0000-0000-0000-00000000000a';
+do $$ begin
+  assert public.effective_plan('00000000-0000-0000-0000-00000000000a') = 'free', 'past_due falls back to free';
+end $$;
+update public.subscriptions set status = 'active' where user_id = '00000000-0000-0000-0000-00000000000a';
+do $$ begin
+  assert public.has_feature('00000000-0000-0000-0000-00000000000a', 'unattended_deletions'), 'pro has unattended';
+end $$;
+-- user switch turns an optional feature off
+insert into public.user_feature_prefs values ('00000000-0000-0000-0000-00000000000a', 'gmail_discovery', false);
+do $$ begin
+  assert not public.has_feature('00000000-0000-0000-0000-00000000000a', 'gmail_discovery'), 'switched off';
+end $$;
+
+-- privacy request deadlines
+insert into public.privacy_requests (user_id, law, subject, body, sent_at)
+  values ('00000000-0000-0000-0000-00000000000a', 'ccpa', 's', 'b', '2026-12-01');
+do $$ begin
+  assert (select deadline_at::date from public.privacy_requests limit 1) = '2027-01-15', 'CCPA 45 days';
+end $$;
+
+-- visitors see the pricing table, nothing personal
+set role anon;
+do $$ begin
+  assert (select count(*) from public.plans) >= 3, 'anon reads plans';
+  begin
+    perform 1 from public.accounts;
+    raise exception 'anon reads accounts';
+  exception when insufficient_privilege then null;
+  end;
+end $$;
+reset role;

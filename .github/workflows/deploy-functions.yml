@@ -1,0 +1,26 @@
+name: Deploy edge functions
+
+# main -> Supabase project in vars.SUPABASE_PROJECT_REF. verify_jwt settings come from supabase/config.toml.
+on:
+  push:
+    branches: [main]
+    paths: ["supabase/functions/**", "supabase/config.toml"]
+  workflow_dispatch:
+
+concurrency:
+  group: deploy-functions
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    if: github.ref_name == 'main' && vars.SUPABASE_PROJECT_REF != ''
+    env:
+      SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+      PROJECT_REF: ${{ vars.SUPABASE_PROJECT_REF }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: supabase/setup-cli@v1
+        with:
+          version: 3.0.0
+      - run: supabase functions deploy --project-ref "$PROJECT_REF" --use-api --yes

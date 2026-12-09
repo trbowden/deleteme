@@ -1,0 +1,10 @@
+// Cloudflare Workers static assets for DeleteMe at deleteme.marketplatformpro.com.
+// Deployed by .github/workflows/deploy-site.yml (never by hand).
+// marketplatformpro.com DNS is on Cloudflare, so the subdomain is a Worker custom domain.
+{
+  "$schema": "https://unpkg.com/wrangler@4/config-schema.json",
+  "name": "deleteme",
+  "compatibility_date": "2026-12-01",
+  "assets": { "directory": "./dist", "not_found_handling": "single-page-application" },
+  "routes": [{ "pattern": "deleteme.marketplatformpro.com", "custom_domain": true }]
+}

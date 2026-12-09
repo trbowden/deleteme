@@ -1,0 +1,81 @@
+// Scheduled work.
+//   pg_cron, every 5 minutes: { mode: "tick" }       -> due schedules, unfinished password checks
+//   pg_cron, weekly:          { mode: "directory" }  -> refresh the deletion directory from JustDeleteMe
+//   signed-in user:           { mode: "run_now", schedule_id } -> one of their schedules, now
+import { HttpError, requireCron, requireUser, serve, uuid } from "../_shared/auth.ts";
+import { nextRun, type ScheduleTiming } from "../_shared/schedule.ts";
+import { runJob, type JobType } from "../_shared/jobs.ts";
+import { checkPasswords } from "../_shared/checks.ts";
+import { refreshDirectory } from "../_shared/directory.ts";
+import type { SupabaseClient } from "npm:@supabase/supabase-js@2";
+
+const TICK_BUDGET_MS = 120_000;
+
+// Days between scheduled security scans allowed by the plan (password_checks limit).
+async function scanTooSoon(admin: SupabaseClient, userId: string, lastRunAt: string | null): Promise<boolean> {
+  if (!lastRunAt) return false;
+  const { data: days } = await admin.rpc("feature_limit", { p_user: userId, p_feature: "password_checks" });
+  if (!days) return false;
+  return Date.now() - new Date(lastRunAt).getTime() < Number(days) * 86400000 - 3600000;
+}
+
+async function tick(admin: SupabaseClient) {
+  const t0 = Date.now();
+  const now = new Date();
+  // schedules saved without a next run time (or edited by hand) get one from the shared rules
+  const { data: fresh } = await admin.from("schedules").select("*").eq("enabled", true).is("next_run_at", null).limit(200);
+  for (const s of fresh ?? []) {
+    const next = nextRun(s as ScheduleTiming, now);
+    await admin.from("schedules").update({ next_run_at: next?.toISOString() ?? null, enabled: next ? true : false }).eq("id", s.id);
+  }
+  const { data: due } = await admin.from("schedules").select("*, profiles!inner(schedules_paused)")
+    .eq("enabled", true).eq("profiles.schedules_paused", false).lte("next_run_at", now.toISOString())
+    .order("next_run_at").limit(20);
+  const ran: string[] = [];
+  for (const s of due ?? []) {
+    if (Date.now() - t0 > TICK_BUDGET_MS * 0.7) break;
+    const next = nextRun(s as ScheduleTiming, now);
+    // claim it first so an overlapping tick can't run it twice
+    const { data: claimed } = await admin.from("schedules").update({ next_run_at: next?.toISOString() ?? null, last_run_at: now.toISOString(), enabled: s.frequency === "once" ? false : s.enabled })
+      .eq("id", s.id).eq("next_run_at", s.next_run_at).select("id");
+    if (!claimed?.length) continue;
+    const missedBy = now.getTime() - new Date(s.next_run_at).getTime();
+    if (s.missed_run === "skip" && missedBy > 60 * 60000) continue;
+    if (s.job_type === "security_scan" && (await scanTooSoon(admin, s.user_id, s.last_run_at))) continue;
+    await runJob(admin, s.user_id, s.job_type as JobType, s, "schedule", 40_000);
+    ran.push(s.id);
+  }
+  // finish password checks that didn't fit in earlier runs or imports
+  const { data: pending } = await admin.from("accounts").select("user_id").eq("has_password", true).is("password_checked_at", null).limit(200);
+  const users = [...new Set((pending ?? []).map((p) => p.user_id as string))];
+  for (const u of users) {
+    const left = TICK_BUDGET_MS - (Date.now() - t0);
+    if (left < 10_000) break;
+    await checkPasswords(admin, u, Math.min(left - 5000, 30_000));
+  }
+  return { ran: ran.length, password_users: users.length };
+}
+
+serve(async (req, body) => {
+  const mode = String(body.mode ?? "");
+  if (mode === "run_now") {
+    const caller = await requireUser(req);
+    const id = uuid(body.schedule_id, "schedule");
+    const { data: s } = await caller.db.from("schedules").select("*").eq("id", id).maybeSingle();
+    if (!s) throw new HttpError(404, "Schedule not found");
+    const r = await runJob(caller.admin, caller.user.id, s.job_type as JobType, s, "manual", 50_000);
+    await caller.admin.from("schedules").update({ last_run_at: new Date().toISOString() }).eq("id", id);
+    return r;
+  }
+  if (mode === "run_job") {
+    // a one-off job the user starts from a screen (e.g. "Scan now" on the dashboard)
+    const caller = await requireUser(req);
+    const job = String(body.job_type ?? "") as JobType;
+    if (!["security_scan", "import_reminder", "deadline_check", "gmail_discovery"].includes(job)) throw new HttpError(400, "Unknown job");
+    return await runJob(caller.admin, caller.user.id, job, null, "manual", 50_000);
+  }
+  const admin = await requireCron(req);
+  if (mode === "tick") return await tick(admin);
+  if (mode === "directory") return await refreshDirectory(admin);
+  throw new HttpError(400, "Unknown mode");
+});

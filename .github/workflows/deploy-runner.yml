@@ -1,0 +1,33 @@
+name: Deploy runner
+
+# main -> Cloudflare Worker "deleteme-runner" (Browser Run + Workflows), only when runner/ changes.
+# Off until the repository variable RUNNER_ENABLED is 'true' (set once Browser Run is set up).
+# Its secrets (RUNNER_SECRET, SUPABASE_FN_URL) are entered once with `wrangler secret put` or the dashboard.
+on:
+  push:
+    branches: [main]
+    paths: ["runner/**"]
+  workflow_dispatch:
+
+concurrency:
+  group: deploy-runner
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    if: github.ref_name == 'main' && vars.RUNNER_ENABLED == 'true'
+    defaults:
+      run:
+        working-directory: runner
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+      - run: bun install
+      - env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          export CLOUDFLARE_ACCOUNT_ID="$(printf %s "$CLOUDFLARE_ACCOUNT_ID" | tr -d '[:space:]')"
+          export CLOUDFLARE_API_TOKEN="$(printf %s "$CLOUDFLARE_API_TOKEN" | tr -d '[:space:]')"
+          bunx wrangler@4 deploy
