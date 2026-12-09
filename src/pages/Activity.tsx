@@ -22,7 +22,7 @@ const RUN_TONE: Record<string, string> = {
 const RUN_LABEL: Record<string, string> = { running: "Running", done: "Finished", needs_you: "Needs you", failed: "Failed", cancelled: "Cancelled" };
 const KIND: Record<string, string> = {
   imported: "Import", scan: "Scan", action_chosen: "Choice", run_step: "Automation", vault_read: "Password shown", letter: "Request",
-  billing: "Billing", settings: "Settings", approval: "Approval", gmail: "Gmail",
+  billing: "Billing", settings: "Settings", approval: "Approval", gmail: "Gmail", admin: "Admin",
 };
 
 export default function Activity() {

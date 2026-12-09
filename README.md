@@ -11,7 +11,7 @@ rest, or with a legal deletion letter. Runs at **deleteme.marketplatformpro.com*
 - Supabase project `deleteme`, separate from MPP's database:
   - Postgres with row-level security (`supabase/migrations/`, tests in `supabase/tests/`).
   - Auth with email confirmation and TOTP two-step sign-in.
-  - Deno edge functions (`supabase/functions/`): `vault`, `billing`, `stripe-webhook`, `jobs`, `automation` and `google`.
+  - Deno edge functions (`supabase/functions/`): `vault`, `billing`, `stripe-webhook`, `jobs`, `automation`, `google` and `admin` (people and subscriptions, admins only).
   - pg_cron calls `jobs` every 5 minutes.
 - Shared pure TypeScript in `supabase/functions/_shared/` is used by both the functions and the website (`@shared/...`).
 - Cloudflare Worker static assets for the site (`wrangler.jsonc`).

@@ -16,6 +16,7 @@ import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "
 import { supabase, useRows, useSave } from "@/hooks/useDb";
 import { useAuth } from "@/lib/auth";
 import type { Plan } from "@/components/Pricing";
+import { AdminUsers } from "@/pages/AdminUsers";
 
 interface PF { plan_id: string; feature_key: string; enabled: boolean; limit_value: number | null; addon_price_month_cents: number | null }
 interface Feature { key: string; name: string; sort: number }
@@ -36,10 +37,11 @@ export default function Admin() {
   if (!profile?.is_admin) return <Navigate to="/dashboard" replace />;
   return (
     <div>
-      <PageHeader title="Admin" subtitle="Plans and prices, site recipes and location notes. Changes apply to everyone straight away." />
+      <PageHeader title="Admin" subtitle="People and subscriptions, plans and prices, site recipes and location notes. Changes apply straight away." />
       <RequireTwoStep what="open admin settings">
-        <Tabs defaultValue="plans">
-          <TabsList><TabsTrigger value="plans">Plans</TabsTrigger><TabsTrigger value="recipes">Recipes</TabsTrigger><TabsTrigger value="notices">Location notes</TabsTrigger></TabsList>
+        <Tabs defaultValue="users">
+          <TabsList><TabsTrigger value="users">People</TabsTrigger><TabsTrigger value="plans">Plans</TabsTrigger><TabsTrigger value="recipes">Recipes</TabsTrigger><TabsTrigger value="notices">Location notes</TabsTrigger></TabsList>
+          <TabsContent value="users"><AdminUsers /></TabsContent>
           <TabsContent value="plans"><Plans /></TabsContent>
           <TabsContent value="recipes"><Recipes /></TabsContent>
           <TabsContent value="notices"><Notices /></TabsContent>
