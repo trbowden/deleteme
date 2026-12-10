@@ -190,18 +190,43 @@ export default function Settings() {
         )}
       </Section>
 
-      <Section title="Breach checks by email (Have I Been Pwned)" help="Optional. Checks each of your email addresses against known data breaches. HIBP charges for this, so you use your own key, paid on your own card (from $4.39 a month). Leaked-password checks are free and don't need a key.">
-        <Row label={profile.hibp_enabled ? "On, using your key" : "Off"} help={profile.hibp_enabled ? "Your key is stored encrypted and is only used for your checks." : undefined}>
+      <Section title="Data breach alerts" help="Find out when a company you use gets hacked and your email address is in the stolen data.">
+        <div className="space-y-3 text-sm">
+          <p>
+            Hackers regularly steal customer lists from shops, apps and websites. When your email address turns up in one, DeleteMe tells you
+            <span className="font-medium"> which company, when it happened and what was taken</span> (passwords, phone numbers, home addresses and so on), and marks the matching account in your list.
+            You can then change that password and watch out for scam emails and calls that use your details.
+          </p>
+          <ul className="list-disc space-y-1 pl-5 text-muted-foreground">
+            <li>Checks every email address in your DeleteMe account, including your Google accounts, on each security scan.</li>
+            <li>Uses Have I Been Pwned, the best-known independent database of data breaches, with billions of leaked records. (&quot;Pwned&quot; is internet slang for &quot;hacked&quot;.)</li>
+            <li>
+              <span className="font-medium text-foreground">Cost: $4.39 a month, billed yearly ($52.68), paid straight to Have I Been Pwned.</span>{" "}
+              They charge for automatic checks, so you get your own key from them. DeleteMe adds nothing on top.
+            </li>
+            <li>Already free without this: DeleteMe checks whether any of your saved passwords has leaked.</li>
+          </ul>
+        </div>
+        <Row label={profile.hibp_enabled ? "On" : "Off"} help={profile.hibp_enabled ? "Your key is stored encrypted and is only used for your own checks." : undefined}>
           {profile.hibp_enabled && (
-            <Confirm trigger={<Button size="sm" variant="outline">Turn off and remove key</Button>} title="Remove your HIBP key?" body="Breach checks by email stop. Breaches already found stay on your accounts." confirm="Remove" onConfirm={() => saveHibp(null)} />
+            <Confirm trigger={<Button size="sm" variant="outline">Turn off and remove key</Button>} title="Turn off data breach alerts?" body="DeleteMe stops checking your email addresses and removes your key. Breaches already found stay on your accounts. Cancel your Have I Been Pwned subscription on their site if you no longer need it." confirm="Turn off" onConfirm={() => saveHibp(null)} />
           )}
         </Row>
-        <RequireTwoStep what="save an API key">
+        <RequireTwoStep what="save your Have I Been Pwned key">
+          {!profile.hibp_enabled && (
+            <ol className="mb-3 list-decimal space-y-1 pl-5 text-sm">
+              <li>
+                Go to <a className="inline-flex items-center gap-1 underline" href="https://haveibeenpwned.com/API/Key" target="_blank" rel="noreferrer">haveibeenpwned.com/API/Key <ExternalLink className="h-3 w-3" /></a>,
+                sign in with your email, and choose the <span className="font-medium">Core 1</span> plan (the cheapest one is all you need).
+              </li>
+              <li>After paying, copy your API key from their dashboard. It's 32 letters and numbers.</li>
+              <li>Paste it below and click <span className="font-medium">Turn on alerts</span>. Your first check runs with the next security scan.</li>
+            </ol>
+          )}
           <div className="flex flex-wrap items-end gap-2">
-            <div className="flex-1"><Label>{profile.hibp_enabled ? "Replace key" : "Your HIBP API key"}</Label><Input value={hibpKey} onChange={(e) => setHibpKey(e.target.value.trim())} placeholder="32 letters and digits" autoComplete="off" /></div>
-            <Button onClick={() => saveHibp(hibpKey)} disabled={hibpKey.length !== 32}>Save key</Button>
+            <div className="flex-1"><Label>{profile.hibp_enabled ? "Replace key" : "Your Have I Been Pwned API key"}</Label><Input value={hibpKey} onChange={(e) => setHibpKey(e.target.value.trim())} placeholder="32 letters and numbers" autoComplete="off" /></div>
+            <Button onClick={() => saveHibp(hibpKey)} disabled={hibpKey.length !== 32}>{profile.hibp_enabled ? "Save key" : "Turn on alerts"}</Button>
           </div>
-          <a className="mt-2 inline-flex items-center gap-1 text-xs underline" href="https://haveibeenpwned.com/API/Key" target="_blank" rel="noreferrer">Get a key from haveibeenpwned.com <ExternalLink className="h-3 w-3" /></a>
         </RequireTwoStep>
       </Section>
 
