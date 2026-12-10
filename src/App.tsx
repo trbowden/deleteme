@@ -21,6 +21,7 @@ import Features from "@/pages/Features";
 import Settings from "@/pages/Settings";
 import Admin from "@/pages/Admin";
 import { Legal } from "@/pages/Legal";
+import OAuthGoogle from "@/pages/OAuthGoogle";
 import { supabaseConfigured } from "@/integrations/supabase/client";
 
 const queryClient = new QueryClient({ defaultOptions: { queries: { staleTime: 30_000, retry: 1 } } });
@@ -58,6 +59,7 @@ export default function App() {
             <Route path="/auth/callback" element={<AuthCallback />} />
             <Route path="/forgot-password" element={<ForgotPassword />} />
             <Route path="/reset-password" element={<ResetPassword />} />
+            <Route path="/oauth/google" element={<OAuthGoogle />} />
             <Route path="/terms" element={<Legal page="terms" />} />
             <Route path="/privacy" element={<Legal page="privacy" />} />
             <Route path="/welcome" element={<Gate><Welcome /></Gate>} />
