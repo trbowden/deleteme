@@ -83,7 +83,7 @@ export default function Billing() {
 
   return (
     <div className="space-y-8">
-      <PageHeader title="Plan and billing" subtitle="Payments are handled by Stripe. DeleteMe never sees your card number." />
+      <PageHeader title="Plan and billing" subtitle="Payments are handled by Stripe. BEraced never sees your card number." />
 
       {s && (
         <section className="rounded-lg border p-4">

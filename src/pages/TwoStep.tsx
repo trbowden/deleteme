@@ -1,4 +1,4 @@
-// Two-step sign-in (authenticator app). Required for Admin and before DeleteMe stores or shows any password.
+// Two-step sign-in (authenticator app). Required for Admin and before BEraced stores or shows any password.
 // Written for someone who has never used an authenticator app: the whole process is explained on this one page,
 // and the QR code is always shown while setting up (with an "open the app" link for people on their phone).
 import { useEffect, useState } from "react";
@@ -34,7 +34,7 @@ function WhatIsIt() {
   return (
     <div className="rounded-lg border bg-muted/40 p-4 text-sm">
       <div className="mb-1 flex items-center gap-2 font-medium"><ShieldCheck className="h-4 w-4" /> What is two-step sign-in?</div>
-      <p>When you sign in, DeleteMe asks for your password and then a 6-digit code from an app on your phone. The code changes every 30 seconds, and only your phone can make it. Someone who steals your password still can't get in without your phone.</p>
+      <p>When you sign in, BEraced asks for your password and then a 6-digit code from an app on your phone. The code changes every 30 seconds, and only your phone can make it. Someone who steals your password still can't get in without your phone.</p>
       <p className="mt-2">It's free, works without a phone signal or internet, and no text messages are sent. You set it up once; after that it takes a few seconds each time you sign in.</p>
     </div>
   );
@@ -65,7 +65,7 @@ export default function TwoStep() {
   const startSetup = async () => {
     const { data } = await supabase.auth.mfa.listFactors();
     for (const f of data?.all ?? []) if (f.status !== "verified") await supabase.auth.mfa.unenroll({ factorId: f.id });
-    const { data: en, error } = await supabase.auth.mfa.enroll({ factorType: "totp", friendlyName: `DeleteMe ${new Date().toISOString().slice(0, 16)}`, issuer: "DeleteMe" });
+    const { data: en, error } = await supabase.auth.mfa.enroll({ factorType: "totp", friendlyName: `BEraced ${new Date().toISOString().slice(0, 16)}`, issuer: "BEraced" });
     if (error) { toast.error(error.message); return; }
     setSetup({ factorId: en.id, qr: en.totp.qr_code, secret: en.totp.secret, uri: en.totp.uri });
     setCode("");
@@ -114,7 +114,7 @@ export default function TwoStep() {
     return (
       <div className="max-w-2xl space-y-6">
         <PageHeader title={verifiedId ? "Set up two-step sign-in on a new phone" : "Turn on two-step sign-in"}
-          subtitle={profile?.is_admin ? "Admins need two-step sign-in. It's also needed to save or show passwords." : "Needed before DeleteMe saves or shows passwords. About two minutes, once."} />
+          subtitle={profile?.is_admin ? "Admins need two-step sign-in. It's also needed to save or show passwords." : "Needed before BEraced saves or shows passwords. About two minutes, once."} />
         <WhatIsIt />
         <ol className="space-y-6">
           <Step n={1} title="Get an authenticator app on your phone">
@@ -128,26 +128,26 @@ export default function TwoStep() {
             </ul>
           </Step>
 
-          <Step n={2} title="Add DeleteMe to the app with this QR code">
+          <Step n={2} title="Add BEraced to the app with this QR code">
             <div className="flex flex-col gap-4 sm:flex-row sm:items-start">
-              <img src={setup.qr} alt="QR code that adds DeleteMe to your authenticator app" className="h-48 w-48 shrink-0 rounded-md border bg-white p-2" />
+              <img src={setup.qr} alt="QR code that adds BEraced to your authenticator app" className="h-48 w-48 shrink-0 rounded-md border bg-white p-2" />
               <div className="space-y-2 text-sm">
                 <p><span className="font-medium">On a computer:</span> point your phone's camera at the QR code and tap the link that appears, or open your authenticator app, tap <span className="font-medium">+</span> (or "Add a code"), choose "Scan a QR code" and point it at the screen.</p>
-                <p><span className="font-medium">On this phone:</span> you can't scan your own screen, so tap the button instead. It opens your authenticator app with DeleteMe ready to add.</p>
+                <p><span className="font-medium">On this phone:</span> you can't scan your own screen, so tap the button instead. It opens your authenticator app with BEraced ready to add.</p>
                 <Button size="sm" variant="outline" asChild><a href={setup.uri}><Smartphone className="mr-1 h-4 w-4" /> Add to my authenticator app</a></Button>
                 <p className="text-xs text-muted-foreground">Nothing happens? Open the app, choose "Enter a setup key" (or "Enter code manually") and type this key: <code className="break-all rounded bg-muted px-1">{setup.secret}</code>. Account name: your email. Type: time-based.</p>
               </div>
             </div>
           </Step>
 
-          <Step n={3} title="Type the 6-digit code the app shows for DeleteMe">
-            <p className="text-sm text-muted-foreground">The app now lists DeleteMe with a 6-digit code that changes every 30 seconds. Type the code shown right now. If it's about to change, wait for the next one.</p>
+          <Step n={3} title="Type the 6-digit code the app shows for BEraced">
+            <p className="text-sm text-muted-foreground">The app now lists BEraced with a 6-digit code that changes every 30 seconds. Type the code shown right now. If it's about to change, wait for the next one.</p>
             <CodeInput code={code} setCode={setCode} onSubmit={verify} busy={busy} label="Turn on" />
           </Step>
 
           <Step n={4} title="From now on, when you sign in">
-            <p className="text-sm text-muted-foreground">Enter your email and password as usual. DeleteMe then asks for a code: open the authenticator app, find DeleteMe, and type the 6-digit code it shows.</p>
-            <p className="text-sm text-muted-foreground">Keep the app on your phone. If you get a new phone, move your codes with the app's transfer or backup option, or sign in on the old phone first and use "Set up on a new phone" in Settings. If you lose your phone, contact DeleteMe support to reset it.</p>
+            <p className="text-sm text-muted-foreground">Enter your email and password as usual. BEraced then asks for a code: open the authenticator app, find BEraced, and type the 6-digit code it shows.</p>
+            <p className="text-sm text-muted-foreground">Keep the app on your phone. If you get a new phone, move your codes with the app's transfer or backup option, or sign in on the old phone first and use "Set up on a new phone" in Settings. If you lose your phone, contact BEraced support to reset it.</p>
           </Step>
         </ol>
         {verifiedId && <Button variant="ghost" onClick={() => setSetup(null)}>Cancel, keep my current phone</Button>}
@@ -160,13 +160,13 @@ export default function TwoStep() {
     return (
       <div className="max-w-2xl space-y-6">
         <PageHeader title="Two-step sign-in" subtitle="On. Each time you sign in, you'll enter a code from your authenticator app." />
-        <div className="flex items-center gap-2 text-sm"><CheckCircle2 className="h-4 w-4 text-green-600" /> Your authenticator app is set up for DeleteMe.</div>
+        <div className="flex items-center gap-2 text-sm"><CheckCircle2 className="h-4 w-4 text-green-600" /> Your authenticator app is set up for BEraced.</div>
         <div className="flex flex-wrap gap-2">
           {params.get("next") && <Button onClick={() => nav(next)}>Continue</Button>}
           <Button variant="outline" onClick={startSetup}><Smartphone className="mr-1 h-4 w-4" /> Set up on a new phone</Button>
           {!profile?.is_admin && (
             <Confirm trigger={<Button variant="ghost">Turn off</Button>} destructive title="Turn off two-step sign-in?"
-              body="You'll sign in with only your password, and DeleteMe won't save or show passwords until you turn it on again." confirm="Turn off" onConfirm={turnOff} />
+              body="You'll sign in with only your password, and BEraced won't save or show passwords until you turn it on again." confirm="Turn off" onConfirm={turnOff} />
           )}
         </div>
         {profile?.is_admin && <p className="text-xs text-muted-foreground">Admins can't turn two-step sign-in off.</p>}
@@ -183,14 +183,14 @@ export default function TwoStep() {
         <Step n={1} title="Open your authenticator app">
           <p className="text-sm text-muted-foreground">The app you used when you turned on two-step sign-in: for example the iPhone Passwords app (tap Codes), Google Authenticator, Microsoft Authenticator, 1Password or Authy.</p>
         </Step>
-        <Step n={2} title="Find DeleteMe and type its 6-digit code">
+        <Step n={2} title="Find BEraced and type its 6-digit code">
           <p className="text-sm text-muted-foreground">The code changes every 30 seconds. Type the one shown right now.</p>
           <CodeInput code={code} setCode={setCode} onSubmit={verify} busy={busy} label="Sign in" />
         </Step>
       </ol>
       <div className="rounded-lg border bg-muted/40 p-4 text-sm">
-        <div className="mb-1 flex items-center gap-2 font-medium"><KeyRound className="h-4 w-4" /> No DeleteMe in your app, or lost your phone?</div>
-        <p>On a new phone, check whether your app moved your codes over (Google Authenticator: Transfer accounts; Microsoft Authenticator and 1Password: cloud backup). Otherwise contact DeleteMe support, who can reset two-step sign-in so you can set it up again.</p>
+        <div className="mb-1 flex items-center gap-2 font-medium"><KeyRound className="h-4 w-4" /> No BEraced in your app, or lost your phone?</div>
+        <p>On a new phone, check whether your app moved your codes over (Google Authenticator: Transfer accounts; Microsoft Authenticator and 1Password: cloud backup). Otherwise contact BEraced support, who can reset two-step sign-in so you can set it up again.</p>
         <p className="mt-2"><Link className="underline" to="/" onClick={() => supabase.auth.signOut()}>Sign out</Link></p>
       </div>
     </div>

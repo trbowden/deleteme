@@ -104,11 +104,11 @@ export default function AccountDetail() {
 
           {auto && (
             <section className="rounded-lg border bg-card p-4">
-              <h2 className="font-medium">How DeleteMe will do it</h2>
+              <h2 className="font-medium">How BEraced will do it</h2>
               <PlanSteps action={acc.chosen_action} acc={acc} automated={automated} />
               {automated ? (
                 <div className="mt-4 space-y-3">
-                  <div className="flex items-center gap-2 text-sm"><Bot className="h-4 w-4 text-primary" /> DeleteMe can do this automatically in a browser you can watch.
+                  <div className="flex items-center gap-2 text-sm"><Bot className="h-4 w-4 text-primary" /> BEraced can do this automatically in a browser you can watch.
                     {!ent.has("automation_runs") && <Link to="/billing" className="underline">Automated runs aren't in your plan.</Link>}</div>
                   {validApproval ? (
                     <div className="rounded-md bg-emerald-50 p-3 text-sm">
@@ -191,7 +191,7 @@ function PlanSteps({ action, acc, automated }: { action: string; acc: Detail; au
   return (
     <ol className="mt-2 list-decimal space-y-1 pl-5 text-sm">
       {steps.map((s) => <li key={s}>{s}</li>)}
-      {!automated && <li className="list-none text-muted-foreground">You'll do these with guided steps; DeleteMe can't sign in for you on this site yet.</li>}
+      {!automated && <li className="list-none text-muted-foreground">You'll do these with guided steps; BEraced can't sign in for you on this site yet.</li>}
     </ol>
   );
 }
@@ -213,7 +213,7 @@ function ApproveDialog({ open, onOpenChange, acc, action, canUnattended }: { ope
               <p>Account: <strong>{acc.username || "(no username)"}</strong> on <strong>{acc.domain}</strong>.</p>
               {del ? <p className="font-medium text-destructive"><AlertTriangle className="mr-1 inline h-4 w-4" />Deleting can't be undone{acc.grace_period_days ? ` after ${acc.grace_period_days} days` : ""}. Anything you bought, saved or uploaded there will be gone.</p>
                 : <p>This can be undone by editing your profile on the site again.</p>}
-              <p>DeleteMe will sign in with your saved password in a private browser. Before the site's final button, it stops and waits for your OK unless you let it run without you.</p>
+              <p>BEraced will sign in with your saved password in a private browser. Before the site's final button, it stops and waits for your OK unless you let it run without you.</p>
             </div>
           </DialogDescription>
         </DialogHeader>
@@ -222,7 +222,7 @@ function ApproveDialog({ open, onOpenChange, acc, action, canUnattended }: { ope
           <label className="flex items-start gap-2 text-sm"><Checkbox checked={tos} onCheckedChange={(v) => setTos(v === true)} className="mt-0.5" />
             <span>I understand some sites don't allow automated sign-ins and may lock or flag the account.</span></label>
           {canUnattended && <label className="flex items-start gap-2 text-sm"><Checkbox checked={unattended} onCheckedChange={(v) => setUnattended(v === true)} className="mt-0.5" />
-            <span>Let scheduled runs do this without me watching (for 30 days). Only possible once DeleteMe's steps for this site have worked before.</span></label>}
+            <span>Let scheduled runs do this without me watching (for 30 days). Only possible once BEraced's steps for this site have worked before.</span></label>}
         </div>
         <DialogFooter>
           <Button variant="outline" onClick={() => onOpenChange(false)}>Cancel</Button>

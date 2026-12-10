@@ -1,5 +1,5 @@
 // Deletion directory from JustDeleteMe (MIT licence, https://github.com/jdm-contrib/jdm).
-// One row per domain. Rows DeleteMe edited itself (source 'deleteme') are never overwritten.
+// One row per domain. Rows BEraced edited itself (source 'deleteme') are never overwritten.
 import type { SupabaseClient } from "npm:@supabase/supabase-js@2";
 
 const SOURCE = "https://raw.githubusercontent.com/jdm-contrib/jdm/master/_data/sites.json";
@@ -16,7 +16,7 @@ interface JdmSite {
 }
 
 export async function refreshDirectory(admin: SupabaseClient) {
-  const res = await fetch(SOURCE, { headers: { "User-Agent": "DeleteMe-directory" } });
+  const res = await fetch(SOURCE, { headers: { "User-Agent": "BEraced-directory" } });
   if (!res.ok) throw new Error(`Directory download failed: ${res.status}`);
   const sites = (await res.json()) as JdmSite[];
   const { data: own } = await admin.from("site_directory").select("domain").eq("source", "deleteme");

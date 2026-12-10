@@ -8,7 +8,7 @@ import { addonPrice, ensureCustomer, fetchSubscription, mirrorSubscription, plan
 import { stripe } from "../_shared/stripe.ts";
 import { logEvent } from "../_shared/events.ts";
 
-const origin = () => (Deno.env.get("APP_ORIGIN") ?? "https://deleteme.marketplatformpro.com").split(",")[0].trim();
+const origin = () => (Deno.env.get("APP_ORIGIN") ?? "https://beraced.com").split(",")[0].trim();
 
 serve(async (req, body) => {
   const caller = await requireUser(req);

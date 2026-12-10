@@ -46,7 +46,7 @@ export function AppLayout() {
     <div className="flex min-h-screen">
       <aside className="sticky top-0 hidden h-screen w-60 shrink-0 flex-col overflow-y-auto bg-sidebar md:flex">
         <div className="flex items-center justify-between py-4 pl-6 pr-3">
-          <span className="text-lg font-semibold text-sidebar-primary">DeleteMe</span>
+          <span className="text-lg font-semibold text-sidebar-primary">BEraced</span>
           <NotificationsBell dark />
         </div>
         {nav}
@@ -57,7 +57,7 @@ export function AppLayout() {
       </aside>
       <div className="flex min-w-0 flex-1 flex-col">
         <header className="flex items-center justify-between border-b bg-sidebar px-4 py-3 md:hidden">
-          <span className="font-semibold text-sidebar-primary">DeleteMe</span>
+          <span className="font-semibold text-sidebar-primary">BEraced</span>
           <div className="flex items-center gap-1">
             <NotificationsBell dark />
             <Button variant="ghost" size="icon" className="text-sidebar-foreground" onClick={() => setOpen(!open)} aria-label="Menu"><Menu /></Button>

@@ -24,7 +24,7 @@ export default function Features() {
 
   return (
     <div>
-      <PageHeader title="Features" subtitle="Switch off anything you don't want DeleteMe to do. Features your plan doesn't include show what they need." />
+      <PageHeader title="Features" subtitle="Switch off anything you don't want BEraced to do. Features your plan doesn't include show what they need." />
       {[...groups.entries()].map(([cat, list]) => (
         <section key={cat} className="mb-6">
           <h2 className="mb-2 font-semibold">{CATEGORY[cat] ?? cat}</h2>

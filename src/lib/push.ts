@@ -65,5 +65,5 @@ export function testResultMessage(r: PushTest): { ok: boolean; text: string } {
   if (!r.configured) return { ok: false, text: "Desktop notifications aren't set up on the server yet. Please contact support." };
   if (!r.devices) return { ok: false, text: "Desktop notifications aren't on for any computer yet. Turn on the switch first." };
   if (!r.sent) return { ok: false, text: "The test couldn't reach this computer. Turn the switch off, then on again, and send another test." };
-  return { ok: true, text: `Test sent. Within a few seconds, a notice titled "Test from DeleteMe" should appear in a corner of your screen (top right on a Mac, bottom right on Windows).` };
+  return { ok: true, text: `Test sent. Within a few seconds, a notice titled "Test from BEraced" should appear in a corner of your screen (top right on a Mac, bottom right on Windows).` };
 }

@@ -1,6 +1,6 @@
 // Notifications: an in-app row always, then each channel the user turned on.
 //   desktop  Web Push (VAPID: VAPID_PUBLIC_KEY, VAPID_PRIVATE_KEY, VAPID_SUBJECT)
-//   email    Resend (RESEND_API_KEY, NOTIFY_FROM e.g. "DeleteMe <deleteme@marketplatformpro.com>")
+//   email    Resend (RESEND_API_KEY, NOTIFY_FROM e.g. "BEraced <notify@beraced.com>")
 //   text     Twilio (TWILIO_ACCOUNT_SID, TWILIO_AUTH_TOKEN, TWILIO_FROM), only with the sms_alerts
 //            feature, a phone and SMS consent; every text ends "Reply STOP to opt out."
 import type { SupabaseClient } from "npm:@supabase/supabase-js@2";
@@ -14,7 +14,7 @@ export interface Note {
   urgent?: boolean; // texts only go out for urgent notes (needs you, deadlines)
 }
 
-const appOrigin = () => (Deno.env.get("APP_ORIGIN") ?? "https://deleteme.marketplatformpro.com").split(",")[0].trim();
+const appOrigin = () => (Deno.env.get("APP_ORIGIN") ?? "https://beraced.com").split(",")[0].trim();
 
 function esc(s: string): string {
   return s.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
@@ -27,13 +27,13 @@ export async function sendEmail(to: string, subject: string, text: string, link?
   const html = `<div style="font-family:system-ui,sans-serif;max-width:560px;margin:auto;color:#111">
     <h2 style="font-size:18px">${esc(subject)}</h2>
     <p style="white-space:pre-line;line-height:1.5">${esc(text)}</p>
-    <p><a href="${esc(url)}" style="display:inline-block;background:#1d4ed8;color:#fff;padding:10px 16px;border-radius:8px;text-decoration:none">Open DeleteMe</a></p>
-    <p style="color:#666;font-size:12px">You get these emails because of your notification settings in DeleteMe. Change them at ${esc(appOrigin())}/settings.</p></div>`;
+    <p><a href="${esc(url)}" style="display:inline-block;background:#1d4ed8;color:#fff;padding:10px 16px;border-radius:8px;text-decoration:none">Open BEraced</a></p>
+    <p style="color:#666;font-size:12px">You get these emails because of your notification settings in BEraced. Change them at ${esc(appOrigin())}/settings.</p></div>`;
   const res = await fetch("https://api.resend.com/emails", {
     method: "POST",
     headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json" },
     body: JSON.stringify({
-      from: Deno.env.get("NOTIFY_FROM") ?? "DeleteMe <deleteme@marketplatformpro.com>",
+      from: Deno.env.get("NOTIFY_FROM") ?? "BEraced <notify@beraced.com>",
       to: [to],
       subject,
       text: `${text}\n\n${url}`,
@@ -49,7 +49,7 @@ async function sendSms(to: string, text: string): Promise<boolean> {
   const token = Deno.env.get("TWILIO_AUTH_TOKEN");
   const from = Deno.env.get("TWILIO_FROM");
   if (!sid || !token || !from) return false;
-  const body = new URLSearchParams({ To: to, From: from, Body: `DeleteMe: ${text.slice(0, 280)} Reply STOP to opt out.` });
+  const body = new URLSearchParams({ To: to, From: from, Body: `BEraced: ${text.slice(0, 280)} Reply STOP to opt out.` });
   const res = await fetch(`https://api.twilio.com/2010-04-01/Accounts/${sid}/Messages.json`, {
     method: "POST",
     headers: { Authorization: `Basic ${btoa(`${sid}:${token}`)}`, "Content-Type": "application/x-www-form-urlencoded" },
@@ -65,7 +65,7 @@ function vapid(): boolean {
   const pub = Deno.env.get("VAPID_PUBLIC_KEY");
   const priv = Deno.env.get("VAPID_PRIVATE_KEY");
   if (!pub || !priv) return false;
-  webpush.setVapidDetails(Deno.env.get("VAPID_SUBJECT") ?? "mailto:deleteme@marketplatformpro.com", pub, priv);
+  webpush.setVapidDetails(Deno.env.get("VAPID_SUBJECT") ?? "mailto:notify@beraced.com", pub, priv);
   vapidReady = true;
   return true;
 }

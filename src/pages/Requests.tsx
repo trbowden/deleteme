@@ -52,7 +52,7 @@ export default function Requests() {
     <div>
       <PageHeader
         title="Privacy requests"
-        subtitle="Letters asking a company to delete your data, for sites DeleteMe can't do by itself. The law gives most companies 30 or 45 days to answer."
+        subtitle="Letters asking a company to delete your data, for sites BEraced can't do by itself. The law gives most companies 30 or 45 days to answer."
         actions={
           <Select value={filter} onValueChange={setFilter}>
             <SelectTrigger className="w-48"><SelectValue /></SelectTrigger>
@@ -138,11 +138,11 @@ function RequestDialog({ r, gas, onClose }: { r: Req; gas: GA[]; onClose: () => 
               <Button variant="outline" size="sm" onClick={copy}><Copy className="mr-1 h-4 w-4" />Copy letter</Button>
               <Button variant="outline" size="sm" asChild><a href={mailto}><ExternalLink className="mr-1 h-4 w-4" />Open in my email app</a></Button>
             </div>
-            <p className="text-xs text-muted-foreground">DeleteMe never sends these for you. Once you've sent it, press "I sent it" so the deadline clock starts.</p>
+            <p className="text-xs text-muted-foreground">BEraced never sends these for you. Once you've sent it, press "I sent it" so the deadline clock starts.</p>
           </div>
         )}
         <DialogFooter className="flex-wrap gap-2">
-          {["draft", "drafted_in_gmail"].includes(r.status) && <Button onClick={() => status("sent", "Marked as sent. DeleteMe will remind you when the deadline passes.")}>I sent it</Button>}
+          {["draft", "drafted_in_gmail"].includes(r.status) && <Button onClick={() => status("sent", "Marked as sent. BEraced will remind you when the deadline passes.")}>I sent it</Button>}
           {["sent", "overdue"].includes(r.status) && <Button onClick={() => status("answered", "Marked as answered")}>They answered</Button>}
           {["sent", "overdue"].includes(r.status) && <Button variant="outline" onClick={followup}>Write a follow-up</Button>}
           {r.status !== "closed" && <Button variant="ghost" onClick={() => status("closed", "Request closed")}>Close request</Button>}

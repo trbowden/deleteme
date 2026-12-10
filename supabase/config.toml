@@ -27,8 +27,8 @@ verify_jwt = false
 # Auth settings below document the intended project setup. They apply to a local stack;
 # in the hosted project they are set in the dashboard (see README).
 [auth]
-site_url = "https://deleteme.marketplatformpro.com"
-additional_redirect_urls = ["https://deleteme.marketplatformpro.com/auth/callback", "http://localhost:8080/auth/callback"]
+site_url = "https://beraced.com"
+additional_redirect_urls = ["https://beraced.com/auth/callback", "http://localhost:8080/auth/callback"]
 enable_signup = true
 minimum_password_length = 12
 

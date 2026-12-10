@@ -101,7 +101,7 @@ export default function Inventory() {
                 <td className="p-2"><Checkbox checked={selected.has(a.id)} onCheckedChange={() => toggle(a.id)} aria-label={`Select ${a.site_name}`} /></td>
                 <td className="p-2"><Link to={`/accounts/${a.id}`} className="font-medium hover:underline">{a.site_name}</Link>
                   <div className="text-xs text-muted-foreground">{a.domain}{a.difficulty ? ` · deletion ${DIFFICULTY[a.difficulty].toLowerCase()}` : ""}
-                    {a.automated_actions.length > 0 && <span title="DeleteMe can do this automatically"> · <Bot className="inline h-3 w-3" /> automated</span>}</div></td>
+                    {a.automated_actions.length > 0 && <span title="BEraced can do this automatically"> · <Bot className="inline h-3 w-3" /> automated</span>}</div></td>
                 <td className="p-2 text-muted-foreground">{maskUsername(a.username)}</td>
                 <td className="p-2"><IssueBadges a={a} /></td>
                 <td className="p-2">{a.google_account_ids.map((g) => gaById.get(g)).filter(Boolean).map((g) => <span key={g!.id} className="mr-1 inline-block h-2.5 w-2.5 rounded-full" style={{ background: g!.color }} title={g!.label} />)}</td>

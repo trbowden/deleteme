@@ -53,7 +53,7 @@ export default function Import() {
 
   return (
     <div className="max-w-3xl">
-      <PageHeader title="Import passwords" subtitle="Google has no way for apps to read Password Checkup directly, so you export your saved passwords and DeleteMe runs the same checks: leaked, reused and weak." />
+      <PageHeader title="Import passwords" subtitle="Google has no way for apps to read Password Checkup directly, so you export your saved passwords and BEraced runs the same checks: leaked, reused and weak." />
       {gas.data && !gas.data.length && <p>First <Link to="/google-accounts" className="underline">add a Google account</Link>.</p>}
       {!!gas.data?.length && (
         <RequireTwoStep what="store your passwords">
@@ -100,7 +100,7 @@ export default function Import() {
             </li>
             <li className="rounded-lg border bg-card p-4">
               <div className="font-medium"><Trash2 className="mr-1 inline h-4 w-4" />4. Delete the exported file</div>
-              <p className="mt-1 text-sm">Delete <code>{fileName || "Google Passwords.csv"}</code> from your Downloads folder and empty the Trash. DeleteMe has its own encrypted copy now.</p>
+              <p className="mt-1 text-sm">Delete <code>{fileName || "Google Passwords.csv"}</code> from your Downloads folder and empty the Trash. BEraced has its own encrypted copy now.</p>
             </li>
           </ol>
         </RequireTwoStep>

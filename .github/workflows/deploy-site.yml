@@ -1,6 +1,6 @@
 name: Deploy site
 
-# main -> Cloudflare Worker "deleteme" (static assets) at deleteme.marketplatformpro.com.
+# main -> Cloudflare Worker "deleteme" (static assets) at beraced.com.
 # Needs repository variables SUPABASE_PROJECT_REF, SUPABASE_PUBLISHABLE_KEY (public),
 # optional VAPID_PUBLIC_KEY (public), and secrets CLOUDFLARE_API_TOKEN, CLOUDFLARE_ACCOUNT_ID.
 on:

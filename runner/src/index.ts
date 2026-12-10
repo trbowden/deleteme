@@ -1,4 +1,4 @@
-// DeleteMe runner Worker.
+// BEraced runner Worker.
 //   POST /start  (signed by the Supabase function with RUNNER_SECRET) -> starts a SiteRun workflow
 // The workflow asks the automation function for the job (recipe steps and the credential),
 // runs the steps in a Browser Run session, reports each step, pauses for the user when needed,
@@ -238,6 +238,6 @@ export default {
       await env.RUN.create({ id: p.run_item_id, params: { run_item_id: p.run_item_id, delay_seconds: p.delay_seconds, watched: p.watched } });
       return Response.json({ ok: true });
     }
-    return new Response("DeleteMe runner", { status: 200 });
+    return new Response("BEraced runner", { status: 200 });
   },
 };

@@ -69,10 +69,10 @@ export async function queueAutomation(
     .order("version", { ascending: false }).limit(1).maybeSingle();
   if (!recipe) {
     return needsYou(admin, userId, account, "assisted",
-      `DeleteMe can't do this automatically yet. Guided steps and a direct link are ready for you.`, opts.runId, "assisted", action);
+      `BEraced can't do this automatically yet. Guided steps and a direct link are ready for you.`, opts.runId, "assisted", action);
   }
   if (!account.has_password) {
-    return needsYou(admin, userId, account, "password", "Add the password for this account so DeleteMe can sign in.", opts.runId, "automated", action);
+    return needsYou(admin, userId, account, "password", "Add the password for this account so BEraced can sign in.", opts.runId, "automated", action);
   }
   if ((await monthlyRunsLeft(admin, userId)) <= 0) {
     return needsYou(admin, userId, account, "quota", "You've used this month's automated runs. Upgrade or use the guided steps.", opts.runId, "assisted", action);
@@ -82,10 +82,10 @@ export async function queueAutomation(
     .eq("user_id", userId).eq("account_id", accountId).eq("action", action).is("used_at", null).is("revoked_at", null)
     .gt("expires_at", new Date().toISOString()).order("approved_at", { ascending: false }).limit(1).maybeSingle();
   if (!approval) {
-    return needsYou(admin, userId, account, "approval", `Confirm that DeleteMe may ${ACTION_WORDS[action]} ${account.site_name}.`, opts.runId, "automated", action);
+    return needsYou(admin, userId, account, "approval", `Confirm that BEraced may ${ACTION_WORDS[action]} ${account.site_name}.`, opts.runId, "automated", action);
   }
   if (approval.recipe_checksum && approval.recipe_checksum !== recipe.checksum) {
-    return needsYou(admin, userId, account, "approval", `DeleteMe's steps for ${account.site_name} changed since you approved. Please confirm again.`, opts.runId, "automated", action);
+    return needsYou(admin, userId, account, "approval", `BEraced's steps for ${account.site_name} changed since you approved. Please confirm again.`, opts.runId, "automated", action);
   }
   if (opts.unattended) {
     const unattendedAllowed = action === "delete_account"

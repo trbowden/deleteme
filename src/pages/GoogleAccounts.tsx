@@ -110,7 +110,7 @@ export default function GoogleAccounts() {
                   ? <Button variant="outline" size="sm" onClick={() => disconnect.mutate(g.id)}><Mail className="mr-1 h-4 w-4" /> Disconnect Gmail</Button>
                   : <Button variant="outline" size="sm" onClick={() => connect.mutate(g.id)} disabled={connect.isPending}><Mail className="mr-1 h-4 w-4" /> Connect Gmail (optional)</Button>}
                 <Confirm destructive trigger={<Button variant="ghost" size="sm" aria-label={`Remove ${g.label}`}><Trash2 className="h-4 w-4" /></Button>}
-                  title={`Remove ${g.label} from DeleteMe?`} body="Its Gmail connection is removed. Accounts found only through it stay in your inventory until you delete them." confirm="Remove" onConfirm={() => remove.mutate(g.id)} />
+                  title={`Remove ${g.label} from BEraced?`} body="Its Gmail connection is removed. Accounts found only through it stay in your inventory until you delete them." confirm="Remove" onConfirm={() => remove.mutate(g.id)} />
               </div>
             </div>
             {g.gmail_connected_at && (

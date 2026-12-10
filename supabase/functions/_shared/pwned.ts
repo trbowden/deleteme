@@ -2,7 +2,7 @@
 // https://haveibeenpwned.com/API/v3#PwnedPasswords  (free, no key, no rate limit)
 import { sha1Hex } from "./vault.ts";
 
-const UA = "DeleteMe-account-security";
+const UA = "BEraced-account-security";
 
 const cache = new Map<string, Map<string, number>>();
 

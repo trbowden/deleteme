@@ -59,7 +59,7 @@ export default function Schedules() {
 
   return (
     <div>
-      <PageHeader title="Schedules" subtitle="Choose what DeleteMe does on its own, how often, and when. Everything runs on our servers, so your computer can be off."
+      <PageHeader title="Schedules" subtitle="Choose what BEraced does on its own, how often, and when. Everything runs on our servers, so your computer can be off."
         actions={<>
           <Button variant="outline" onClick={() => pauseAll.mutate(!profile?.schedules_paused)}>{profile?.schedules_paused ? <><Play className="mr-1 h-4 w-4" /> Resume all</> : <><Pause className="mr-1 h-4 w-4" /> Pause all</>}</Button>
           <Button onClick={() => setEdit(blank(tz))}><Plus className="mr-1 h-4 w-4" /> New schedule</Button>
