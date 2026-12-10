@@ -168,3 +168,29 @@ do $$ begin
     raise exception 'DeleteMe still appears in product text';
   end if;
 end $$;
+
+-- Claude automation: settings are readable but only admins change them; run modes are checked
+do $$ begin
+  if (select value #>> '{}' from public.app_settings where key = 'ai_runs') is distinct from 'users' then
+    raise exception 'ai_runs setting missing';
+  end if;
+end $$;
+select null from pg_temp.as_user('00000000-0000-0000-0000-00000000000a', 'aal2');
+set role authenticated;
+do $$ begin
+  if (select count(*) from public.app_settings) < 1 then raise exception 'settings not readable'; end if;
+end $$;
+update public.app_settings set value = '"off"' where key = 'ai_runs';
+reset role;
+do $$ begin
+  if (select value #>> '{}' from public.app_settings where key = 'ai_runs') <> 'users' then
+    raise exception 'non-admin changed ai_runs';
+  end if;
+  begin
+    insert into public.run_items (user_id, account_id, action, tier, mode)
+      select '00000000-0000-0000-0000-00000000000a', id, 'delete_account', 'automated', 'robot' from public.accounts limit 1;
+    raise exception 'bad run mode accepted';
+  exception when check_violation then null;
+  end;
+end $$;
+select set_config('request.jwt.claim.sub', '', false), set_config('request.jwt.claim.role', '', false);

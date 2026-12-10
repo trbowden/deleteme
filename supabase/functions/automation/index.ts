@@ -12,8 +12,15 @@
 //   runner_update { run_item_id, status?, current_step?, needs_you_reason?, live_view_url?, browser_session_id?, evidence? }
 //   runner_poll   { run_item_id }  -> { status }  (sees Stop and final OK)
 //   runner_finish { run_item_id, outcome: 'done'|'deactivated'|'failed', error?, evidence? }
+//   runner_ai_next { run_item_id, observation, screenshot?, last_result?, approved? }  -> the next action (Claude runs)
+// More user actions:
+//   capabilities  -> { claude }        whether Claude-guided runs are available to this user
+//   resume        { run_item_id }      the user did what a Claude run asked (code, CAPTCHA) and it may go on
+//   guide         { account_id }       Claude-written guided steps for the site (cached per site)
 import { adminClient, HttpError, requireUser, serve, str, uuid } from "../_shared/auth.ts";
-import { ACTION_WORDS, newPassword, queueAutomation, type AutoAction } from "../_shared/automation.ts";
+import { ACTION_WORDS, claudeAllowed, newPassword, queueAutomation, type AutoAction } from "../_shared/automation.ts";
+import { historyLine, MAX_TURNS, recipeFromTrace, type Observation, type PageElement, type TraceEntry } from "../_shared/browser-agent.ts";
+import { claudeConfigured, nextAction, writeGuide } from "../_shared/claude.ts";
 import { credentialPurpose, decryptFor, encryptFor, fingerprint, userKeys } from "../_shared/vault.ts";
 import { logEvent } from "../_shared/events.ts";
 import { notify } from "../_shared/notify.ts";
@@ -76,7 +83,10 @@ serve(async (req, body) => {
         password,
         new_password,
         steps: recipe?.steps ?? [],
-        unattended_final_ok: Boolean(appr?.unattended),
+        mode: item.mode,
+        start_url: acc.url || `https://${acc.domain}`,
+        // a Claude run always stops for the user's OK before an irreversible click
+        unattended_final_ok: item.mode === "claude" ? false : Boolean(appr?.unattended),
       };
     }
 
@@ -93,6 +103,7 @@ serve(async (req, body) => {
           ? `BEraced is at ${acc.site_name}'s final delete button and waiting for your OK.`
           : patch.needs_you_reason === "mfa" ? `${acc.site_name} is asking for a sign-in code. Open the live view and enter it.`
           : patch.needs_you_reason === "captcha" ? `${acc.site_name} is showing a CAPTCHA. Open the live view and solve it.`
+          : patch.current_step ? `${acc.site_name} needs you: ${String(patch.current_step).slice(0, 300)} Then press Continue on the account page.`
           : `${acc.site_name} needs you to continue.`;
         await admin.from("accounts").update({ status: "needs_you", status_reason: why }).eq("id", acc.id);
         await notify(admin, item.user_id, { kind: "needs_you", title: `${acc.site_name} needs you now`, body: `${why} BEraced waits 30 minutes.`, link: `/accounts/${acc.id}`, urgent: true });
@@ -103,6 +114,46 @@ serve(async (req, body) => {
       return { ok: true };
     }
 
+    if (action === "runner_ai_next") {
+      if (item.mode !== "claude") throw new HttpError(409, "Not a Claude run");
+      if (!["running", "needs_you", "waiting_final_ok"].includes(item.status)) return { action: { kind: "give_up", reason: `Run is ${item.status}`, label: "Stopped" } };
+      const trace = (item.ai_trace ?? []) as TraceEntry[];
+      const last = trace[trace.length - 1];
+      if (last && last.result === undefined) {
+        if (typeof body.last_result === "string") last.result = body.last_result.slice(0, 300);
+        if (body.approved === true) last.approved = true;
+      }
+      if (trace.length >= MAX_TURNS) {
+        await admin.from("run_items").update({ ai_trace: trace }).eq("id", id);
+        return { action: { kind: "give_up", reason: `BEraced's assistant took ${MAX_TURNS} steps without finishing, so it stopped.`, label: "Stopped" } };
+      }
+      // deno-lint-ignore no-explicit-any
+      const raw = (body.observation ?? {}) as any;
+      const observation: Observation = {
+        url: String(raw.url ?? "").slice(0, 1000),
+        title: String(raw.title ?? "").slice(0, 200),
+        elements: (Array.isArray(raw.elements) ? raw.elements : []).slice(0, 200).map((e: PageElement, n: number) => ({
+          i: Number.isInteger(e.i) ? e.i : n, tag: String(e.tag ?? "").slice(0, 20), role: e.role ? String(e.role).slice(0, 30) : undefined,
+          type: e.type ? String(e.type).slice(0, 20) : undefined, text: String(e.text ?? "").slice(0, 120), selector: String(e.selector ?? "").slice(0, 300),
+        })),
+        last_result: typeof body.last_result === "string" ? body.last_result.slice(0, 300) : undefined,
+      };
+      const shot = typeof body.screenshot === "string" && body.screenshot.length < 3_000_000 ? body.screenshot : null;
+      const { data: dir } = await admin.from("site_directory").select("notes, delete_url").eq("domain", acc.domain).maybeSingle();
+      const hint = [dir?.delete_url ? `Delete page: ${dir.delete_url}` : "", dir?.notes ?? ""].filter(Boolean).join(" ") || null;
+      const { action: next, usage } = await nextAction({
+        action: item.action as AutoAction, site: { name: acc.site_name, domain: acc.domain }, username: acc.username,
+        directoryHint: hint, observation, screenshotJpegB64: shot, turn: trace.length, history: trace.map((t) => historyLine(t.action, t.result)),
+      });
+      trace.push({ turn: trace.length, url: observation.url, action: next });
+      await admin.from("run_items").update({
+        ai_trace: trace, ai_turns: trace.length, current_step: next.label.slice(0, 300),
+        ai_input_tokens: (item.ai_input_tokens ?? 0) + usage.input_tokens, ai_output_tokens: (item.ai_output_tokens ?? 0) + usage.output_tokens,
+      }).eq("id", id);
+      await logEvent(admin, item.user_id, acc.id, "run_step", next.kind === "give_up" ? `Assistant stopped: ${next.reason}` : next.label, { run_item_id: id });
+      return { action: next };
+    }
+
     if (action === "runner_finish") {
       const outcome = String(body.outcome);
       if (!["done", "deactivated", "failed"].includes(outcome)) throw new HttpError(400, "Bad outcome");
@@ -111,10 +162,13 @@ serve(async (req, body) => {
       await admin.from("run_items").update({ status: outcome === "failed" ? "failed" : "done", error, evidence, finished_at: new Date().toISOString() }).eq("id", id);
       if (item.approval_id && outcome !== "failed") await admin.from("approvals").update({ used_at: new Date().toISOString() }).eq("id", item.approval_id);
       if (item.recipe_id) {
+        // a recipe whose page no longer matches is set aside; the next watched run lets Claude find the new way
+        const siteChanged = outcome === "failed" && /didn't look as expected|ended without confirming/.test(error ?? "");
         await admin.from("recipes").update(outcome === "failed"
-          ? { last_failure_at: new Date().toISOString(), failure_note: error }
+          ? { last_failure_at: new Date().toISOString(), failure_note: error, ...(siteChanged ? { status: "broken" } : {}) }
           : { last_success_at: new Date().toISOString() }).eq("id", item.recipe_id);
       }
+      if (item.mode === "claude" && outcome !== "failed") await learnRecipe(admin, item, acc);
       if (item.action === "change_password") {
         const { data: cred } = await admin.from("credentials").select("pending_password_ciphertext").eq("account_id", acc.id).maybeSingle();
         if (outcome !== "failed" && cred?.pending_password_ciphertext) {
@@ -188,6 +242,35 @@ serve(async (req, body) => {
     return ap;
   }
 
+  if (action === "capabilities") {
+    return { claude: await claudeAllowed(admin, user.id) };
+  }
+
+  if (action === "resume") {
+    const id = uuid(body.run_item_id, "run");
+    const { data: item } = await caller.db.from("run_items").select("id, status, account_id").eq("id", id).maybeSingle();
+    if (!item) throw new HttpError(404, "Run not found");
+    if (item.status !== "needs_you") return { ok: true };
+    await admin.from("run_items").update({ status: "running", needs_you_reason: null, current_step: "Continuing" }).eq("id", id);
+    await admin.from("accounts").update({ status: "in_progress", status_reason: null }).eq("id", item.account_id);
+    return { ok: true };
+  }
+
+  if (action === "guide") {
+    const accountId = uuid(body.account_id, "account");
+    const { data: acc } = await caller.db.from("accounts").select("id, site_name, domain, chosen_action").eq("id", accountId).maybeSingle();
+    if (!acc) throw new HttpError(404, "Account not found");
+    const act = ({ delete: "delete_account", remove_data: "remove_data", keep_secure: "change_password" } as Record<string, AutoAction>)[acc.chosen_action] ?? "delete_account";
+    const { data: dir } = await admin.from("site_directory").select("name, delete_url, notes, ai_guide, ai_guide_action, ai_guide_at").eq("domain", acc.domain).maybeSingle();
+    const fresh = dir?.ai_guide && dir.ai_guide_action === act && dir.ai_guide_at && Date.now() - new Date(dir.ai_guide_at).getTime() < 90 * 86400_000;
+    if (fresh) return { text: dir!.ai_guide, cached: true };
+    if (!claudeConfigured()) throw new HttpError(503, "Written steps aren't available yet");
+    const { text } = await writeGuide({ name: dir?.name ?? acc.site_name, domain: acc.domain, delete_url: dir?.delete_url ?? null, notes: dir?.notes ?? null }, act);
+    if (dir) await admin.from("site_directory").update({ ai_guide: text, ai_guide_action: act, ai_guide_at: new Date().toISOString() }).eq("domain", acc.domain);
+    else await admin.from("site_directory").insert({ domain: acc.domain, name: acc.site_name, source: "deleteme", ai_guide: text, ai_guide_action: act, ai_guide_at: new Date().toISOString() });
+    return { text, cached: false };
+  }
+
   if (action === "revoke") {
     const id = uuid(body.approval_id, "approval");
     await caller.db.from("approvals").update({ revoked_at: new Date().toISOString() }).eq("id", id);
@@ -235,3 +318,29 @@ serve(async (req, body) => {
 
   throw new HttpError(400, "Unknown action");
 });
+
+/**
+ * Saves a successful Claude run as the site's next recipe version. It needs a watched success of
+ * its own before any unattended run (the checksum trigger leaves last_success_at empty). Anything
+ * that looks specific to this user's account keeps it as a draft for an admin to review.
+ */
+// deno-lint-ignore no-explicit-any
+async function learnRecipe(admin: ReturnType<typeof adminClient>, item: any, acc: { site_name: string; domain: string; url: string | null }) {
+  try {
+    const learned = recipeFromTrace(acc.url || `https://${acc.domain}`, (item.ai_trace ?? []) as TraceEntry[], item.action as AutoAction);
+    await admin.from("site_directory").upsert({ domain: acc.domain, name: acc.site_name, source: "deleteme" }, { onConflict: "domain", ignoreDuplicates: true });
+    const { data: top } = await admin.from("recipes").select("version").eq("domain", acc.domain).eq("action", item.action).order("version", { ascending: false }).limit(1).maybeSingle();
+    const status = learned.review_reasons.length ? "draft" : "active";
+    const { error } = await admin.from("recipes").insert({
+      domain: acc.domain, action: item.action, version: (top?.version ?? 0) + 1, status, steps: learned.steps,
+      source: "claude", learned_from: item.id, review_note: learned.review_reasons.join("; ") || null,
+    });
+    if (error) throw error;
+    if (status === "active") {
+      await admin.from("recipes").update({ status: "retired" }).eq("domain", acc.domain).eq("action", item.action)
+        .in("status", ["active", "broken"]).lt("version", (top?.version ?? 0) + 1);
+    }
+  } catch (e) {
+    console.error("learn recipe", (e as Error).message);
+  }
+}

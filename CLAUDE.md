@@ -22,4 +22,7 @@ automated actions on other sites, and anything hard to undo.
 - Never commit password exports (`*.csv`) or real user data.
 - Automated deletion only with a typed per-site approval, an active recipe that has succeeded with someone
   watching, and a matching recipe checksum. BEraced never sends deletion letters itself; the user sends them.
+- Claude-guided runs (sites without a working recipe) are always watched: every irreversible click waits for the
+  user's OK, Claude never sees passwords, and it may only open the account's own domain. Who may start them is
+  `app_settings.ai_runs` (Admin). Claude is called only from edge functions (`_shared/claude.ts`).
 - Shared logic used by both the website and functions lives in `supabase/functions/_shared/` as pure TypeScript.

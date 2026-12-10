@@ -67,9 +67,19 @@ export async function queueAutomation(
 
   const { data: recipe } = await admin.from("recipes").select("id, checksum").eq("domain", account.domain).eq("action", action).eq("status", "active")
     .order("version", { ascending: false }).limit(1).maybeSingle();
+  // No recipe yet (or the last one broke): Claude can find the way in a watched run, and that run
+  // becomes the site's recipe. Claude runs are never unattended.
+  let mode: "recipe" | "claude" = "recipe";
   if (!recipe) {
-    return needsYou(admin, userId, account, "assisted",
-      `BEraced can't do this automatically yet. Guided steps and a direct link are ready for you.`, opts.runId, "assisted", action);
+    if (!(await claudeAllowed(admin, userId))) {
+      return needsYou(admin, userId, account, "assisted",
+        `BEraced can't do this automatically yet. Guided steps and a direct link are ready for you.`, opts.runId, "assisted", action);
+    }
+    if (opts.unattended) {
+      return needsYou(admin, userId, account, "watch",
+        `BEraced hasn't done ${account.site_name} before, so the first run needs you to watch. Start it from ${account.site_name}'s page when you're ready.`, opts.runId, "automated", action);
+    }
+    mode = "claude";
   }
   if (!account.has_password) {
     return needsYou(admin, userId, account, "password", "Add the password for this account so BEraced can sign in.", opts.runId, "automated", action);
@@ -84,7 +94,7 @@ export async function queueAutomation(
   if (!approval) {
     return needsYou(admin, userId, account, "approval", `Confirm that BEraced may ${ACTION_WORDS[action]} ${account.site_name}.`, opts.runId, "automated", action);
   }
-  if (approval.recipe_checksum && approval.recipe_checksum !== recipe.checksum) {
+  if ((approval.recipe_checksum ?? null) !== (recipe?.checksum ?? null)) {
     return needsYou(admin, userId, account, "approval", `BEraced's steps for ${account.site_name} changed since you approved. Please confirm again.`, opts.runId, "automated", action);
   }
   if (opts.unattended) {
@@ -98,11 +108,11 @@ export async function queueAutomation(
 
   const { data: item, error } = await admin.from("run_items").insert({
     run_id: opts.runId ?? null, user_id: userId, account_id: accountId, action, tier: "automated",
-    recipe_id: recipe.id, approval_id: approval.id, status: "queued",
+    recipe_id: recipe?.id ?? null, approval_id: approval.id, status: "queued", mode,
   }).select("id").single();
   if (error) throw error;
   await admin.from("accounts").update({ status: "in_progress", status_reason: null }).eq("id", accountId);
-  await logEvent(admin, userId, accountId, "run_queued", `Queued: ${ACTION_WORDS[action]} ${account.site_name}${opts.unattended ? " (pre-approved)" : ""}`, { run_item_id: item.id });
+  await logEvent(admin, userId, accountId, "run_queued", `Queued: ${ACTION_WORDS[action]} ${account.site_name}${opts.unattended ? " (pre-approved)" : ""}${mode === "claude" ? " (BEraced's assistant finds the way; you watch and OK the final click)" : ""}`, { run_item_id: item.id });
   const dispatched = await dispatchToRunner(item.id, opts.delaySeconds ?? 0, !opts.unattended);
   if (!dispatched) {
     await admin.from("run_items").update({ status: "failed", error: "The automation service isn't set up yet", finished_at: new Date().toISOString() }).eq("id", item.id);
@@ -110,6 +120,20 @@ export async function queueAutomation(
     return { ok: false, run_item_id: item.id, tier: "automated", reason: `${account.site_name}: the automation service isn't set up yet` };
   }
   return { ok: true, run_item_id: item.id, tier: "automated" };
+}
+
+/**
+ * Whether this user may start Claude-guided runs: the Claude key is set and the admin setting
+ * app_settings.ai_runs allows it ('users' = everyone, 'admins' = admins only, 'off').
+ */
+export async function claudeAllowed(admin: SupabaseClient, userId: string): Promise<boolean> {
+  if (!Deno.env.get("ANTHROPIC_API_KEY")) return false;
+  const { data } = await admin.from("app_settings").select("value").eq("key", "ai_runs").maybeSingle();
+  const v = data?.value ?? "users";
+  if (v === "users") return true;
+  if (v !== "admins") return false;
+  const { data: p } = await admin.from("profiles").select("is_admin").eq("id", userId).maybeSingle();
+  return Boolean(p?.is_admin);
 }
 
 /** Tells the runner Worker to start. Signed with RUNNER_SECRET (HMAC-SHA256 over the body). */
