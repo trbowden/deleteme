@@ -36,8 +36,10 @@ function AddAccount({ open, onOpenChange }: { open: boolean; onOpenChange: (o: b
   const [email, setEmail] = useState("");
   const [color, setColor] = useState(COLORS[0]);
   const save = useSave(async () => {
-    const { error } = await supabase.from("google_accounts").insert({ user_id: profile!.id, label: label.trim(), email: email.trim().toLowerCase() || null, color });
-    if (error) throw new Error(error.message.includes("plan allows") ? error.message : error.message);
+    const addr = email.trim().toLowerCase();
+    const { error } = await supabase.from("google_accounts").insert({ user_id: profile!.id, label: label.trim(), email: addr || null, color });
+    if (error?.code === "23505") throw new Error(`${addr} is already on your list. To connect its Gmail, use Connect Gmail on that account below.`);
+    if (error) throw new Error(error.message);
   }, ["google_accounts", "usage"], "Google account added");
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -70,6 +72,7 @@ export default function GoogleAccounts() {
     const msg: Record<string, string> = {
       connected: "Gmail connected", declined: "Gmail access wasn't granted", expired: "That took too long; please try again",
       failed: "Gmail couldn't be connected. Try again.", wrong_account: `You signed in to Google as ${params.get("email")}, which isn't this account's address.`,
+      duplicate: `${params.get("email")} is already on your list as another account. Connect Gmail on that one instead.`,
     };
     (g === "connected" ? toast.success : toast.error)(msg[g] ?? "Gmail connection finished");
     setParams({}, { replace: true });

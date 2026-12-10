@@ -63,7 +63,13 @@ async function finishOAuth(p: URLSearchParams): Promise<string> {
   const { data: ga } = await admin.from("google_accounts").select("id, email, label").eq("id", st.g).eq("user_id", st.u).maybeSingle();
   if (!ga) return back("gmail=failed");
   if (ga.email && info.email && ga.email.toLowerCase() !== String(info.email).toLowerCase()) return back(`gmail=wrong_account&email=${encodeURIComponent(info.email)}`);
-  if (!ga.email && info.email) await admin.from("google_accounts").update({ email: String(info.email).toLowerCase() }).eq("id", ga.id);
+  if (!ga.email && info.email) {
+    const addr = String(info.email).toLowerCase();
+    // the same Gmail may already be on the list as another account: don't connect it twice
+    const { data: other } = await admin.from("google_accounts").select("id").eq("user_id", st.u).eq("email", addr).neq("id", ga.id).maybeSingle();
+    if (other) return back(`gmail=duplicate&email=${encodeURIComponent(addr)}`);
+    await admin.from("google_accounts").update({ email: addr }).eq("id", ga.id);
+  }
   await storeRefreshToken(admin, st.u, ga.id, tok.refresh_token, String(tok.scope ?? ""));
   await logEvent(admin, st.u, null, "gmail_connected", `Connected Gmail for ${ga.label}`);
   return back("gmail=connected");
