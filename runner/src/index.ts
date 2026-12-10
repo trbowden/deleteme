@@ -5,7 +5,8 @@
 // and reports the outcome. Credentials live only in memory for the run and are never logged.
 import puppeteer, { type Browser, type Page } from "@cloudflare/puppeteer";
 import { WorkflowEntrypoint, type WorkflowEvent, type WorkflowStep } from "cloudflare:workers";
-import { describeStep, fillValue, hostAllowed, usesSecret, type Job, type Step } from "./recipe";
+import { describeStep, fillValue, hostAllowed, usesSecret, type AgentAction, type Job, type Step } from "./recipe";
+import { OBSERVE_JS, type Observation } from "./observe";
 
 interface Env {
   BROWSER: Fetcher;
@@ -17,6 +18,7 @@ interface Env {
 type Params = { run_item_id: string; delay_seconds: number; watched: boolean };
 
 const USER_WAIT_MS = 30 * 60 * 1000;
+const MAX_TURNS = 46; // the automation function stops Claude at 45
 const KEEP_ALIVE_MS = 600_000; // Browser Run keeps an idle session this long between reconnects
 
 async function hmacHex(secret: string, body: string): Promise<string> {
@@ -61,6 +63,104 @@ async function anyVisible(page: Page, selectors: string[] = []): Promise<boolean
 }
 
 export class SiteRun extends WorkflowEntrypoint<Env, Params> {
+  /**
+   * Claude-guided run: each turn the page is observed (screenshot + numbered elements), the
+   * automation function asks Claude for one action, and the runner performs it. Irreversible
+   * clicks wait for the user's OK; codes and CAPTCHAs are handed to the user. Passwords are
+   * filled in here from the job, only on the account's own domain, and never sent to Claude.
+   */
+  async claudeRun(
+    step: WorkflowStep, id: string, sessionId: string, job: Job, getJob: () => Promise<Job>,
+    finish: ClaudeRunHelpers["finish"], waitForUser: ClaudeRunHelpers["waitForUser"],
+  ) {
+    const env = this.env;
+    await step.do("open site", { retries: { limit: 1, delay: "5 seconds" }, timeout: "2 minutes" }, async () => {
+      const { browser, page } = await attach(env, sessionId);
+      try {
+        await page.setViewport({ width: 1280, height: 800 });
+        if (!hostAllowed(job.start_url, job.allowed_domain)) throw new Error("Start page is not on the account's domain");
+        await page.goto(job.start_url, { waitUntil: "networkidle2", timeout: 60_000 });
+        return true;
+      } finally {
+        browser.disconnect();
+      }
+    });
+    let lastResult = `Opened ${job.start_url}`;
+    let approved = false;
+    for (let n = 0; n < MAX_TURNS; n++) {
+      // no retries: each call adds a step to the run's record
+      const decided = await step.do(`assistant ${n}`, { retries: { limit: 0, delay: "1 second" }, timeout: "4 minutes" }, async () => {
+        const st = await call<{ status: string }>(env, "runner_poll", { run_item_id: id });
+        if (st.status === "stopped") return { stopped: true as const };
+        const { browser, page } = await attach(env, sessionId);
+        try {
+          const observation = (await page.evaluate(OBSERVE_JS)) as Observation;
+          const screenshot = (await page.screenshot({ type: "jpeg", quality: 55, encoding: "base64" })) as string;
+          const out = await call<{ action: AgentAction }>(env, "runner_ai_next", { run_item_id: id, observation, screenshot, last_result: lastResult, approved });
+          return { action: out.action };
+        } finally {
+          browser.disconnect();
+        }
+      });
+      approved = false;
+      if ("stopped" in decided) return;
+      const a = decided.action;
+
+      if (a.kind === "give_up") {
+        await finish("failed", a.reason || "BEraced's assistant couldn't finish on this site");
+        return;
+      }
+      if (a.kind === "done") {
+        const seen = await step.do(`verify ${n}`, async () => {
+          const { browser, page } = await attach(env, sessionId);
+          try {
+            // visible text only: a phrase sitting in hidden markup or a script doesn't count
+            const text = (await page.evaluate("document.body ? document.body.innerText : ''")) as string;
+            return a.confirmation_text.trim().length > 0 && text.toLowerCase().includes(a.confirmation_text.trim().toLowerCase());
+          } finally {
+            browser.disconnect();
+          }
+        });
+        if (seen) {
+          await finish(a.outcome, undefined, { kind: "page_check", at: new Date().toISOString(), note: a.confirmation_text });
+          return;
+        }
+        lastResult = `The phrase "${a.confirmation_text}" isn't on the page, so it isn't confirmed yet.`;
+        continue;
+      }
+      if (a.kind === "ask_user") {
+        await step.do(`ask ${n}`, () => tell(env, "runner_update", { run_item_id: id, status: "needs_you", needs_you_reason: a.reason, current_step: a.message }));
+        const r = await waitForUser(`ask ${n}`, async () => (await call<{ status: string }>(env, "runner_poll", { run_item_id: id })).status === "running");
+        if (r !== "ok") {
+          await finish("failed", r === "stopped" ? "You stopped the run" : "Waited 30 minutes for you");
+          return;
+        }
+        lastResult = "The user says they finished that step.";
+        continue;
+      }
+      if (a.kind === "click" && a.needs_ok) {
+        await step.do(`final ${n} ask`, () => tell(env, "runner_update", { run_item_id: id, status: "waiting_final_ok", current_step: a.label }));
+        const r = await waitForUser(`final ${n}`, async () => (await call<{ status: string }>(env, "runner_poll", { run_item_id: id })).status === "running");
+        if (r !== "ok") {
+          await finish("failed", r === "stopped" ? "You stopped the run before the final step" : "No OK for the final step within 30 minutes");
+          return;
+        }
+        approved = true;
+      }
+      lastResult = await step.do(`do ${n}`, { retries: { limit: 0, delay: "1 second" }, timeout: "2 minutes" }, async () => {
+        const { browser, page } = await attach(env, sessionId);
+        try {
+          return await perform(page, a, a.kind === "type" && a.value_ref !== "text" ? await getJob() : job);
+        } catch (e) {
+          return `Failed: ${(e as Error).message.slice(0, 200)}`;
+        } finally {
+          browser.disconnect();
+        }
+      });
+    }
+    await finish("failed", "BEraced's assistant ran out of steps");
+  }
+
   async run(event: WorkflowEvent<Params>, step: WorkflowStep) {
     const { run_item_id: id, delay_seconds } = event.payload;
     const env = this.env;
@@ -107,6 +207,12 @@ export class SiteRun extends WorkflowEntrypoint<Env, Params> {
       return "timeout";
     };
 
+    if (job.mode === "claude") {
+      await this.claudeRun(step, id, sessionId, job, getJob, finish, waitForUser);
+      await closeSession(env, sessionId);
+      return;
+    }
+
     for (const [i, s] of steps.entries()) {
       const label = describeStep(s);
       const status = await step.do(`step ${i}`, { retries: { limit: 1, delay: "5 seconds" }, timeout: "2 minutes" }, async () => {
@@ -151,6 +257,19 @@ export class SiteRun extends WorkflowEntrypoint<Env, Params> {
         }
         await step.do(`pause ${i} resume`, () => tell(env, "runner_update", { run_item_id: id, status: "running", current_step: "Continuing" }));
       }
+      if (typeof status === "object" && status && "ask_user" in status) {
+        await step.do(`ask ${i} tell user`, () => tell(env, "runner_update", { run_item_id: id, status: "needs_you", needs_you_reason: status.ask_user, current_step: label }));
+        const r = await waitForUser(`ask ${i}`, async () => {
+          const st = await call<{ status: string }>(env, "runner_poll", { run_item_id: id });
+          return st.status === "running";
+        });
+        if (r !== "ok") {
+          await finish("failed", r === "stopped" ? "You stopped the run" : "Waited 30 minutes for you");
+          await closeSession(env, sessionId);
+          return;
+        }
+        continue;
+      }
       if (status === "final_ok" && !job.unattended_final_ok) {
         await step.do(`final ${i} ask`, () => tell(env, "runner_update", { run_item_id: id, status: "waiting_final_ok", current_step: label }));
         const r = await waitForUser(`final ${i}`, async () => {
@@ -179,6 +298,11 @@ export class SiteRun extends WorkflowEntrypoint<Env, Params> {
   }
 }
 
+export interface ClaudeRunHelpers {
+  finish: (outcome: "done" | "deactivated" | "failed", error?: string, evidence?: unknown) => Promise<boolean>;
+  waitForUser: (label: string, check: () => Promise<boolean>) => Promise<"ok" | "stopped" | "timeout">;
+}
+
 async function closeSession(env: Env, sessionId: string) {
   try {
     const { browser } = await attach(env, sessionId);
@@ -188,7 +312,7 @@ async function closeSession(env: Env, sessionId: string) {
   }
 }
 
-type StepResult = "ok" | "stopped" | "pause" | "final_ok" | "fail" | { outcome: "done" | "deactivated" };
+type StepResult = "ok" | "stopped" | "pause" | "final_ok" | "fail" | { outcome: "done" | "deactivated" } | { ask_user: string };
 
 async function runStep(page: Page, s: Step, job: Job): Promise<StepResult> {
   if ("goto" in s) {
@@ -202,6 +326,7 @@ async function runStep(page: Page, s: Step, job: Job): Promise<StepResult> {
     await page.waitForSelector(s.fill, { timeout: 30_000 });
     await page.click(s.fill, { clickCount: 3 });
     await page.type(s.fill, fillValue(s.value, job), { delay: 40 + Math.floor(Math.random() * 60) });
+    if (s.submit) await Promise.all([page.waitForNetworkIdle({ idleTime: 800, timeout: 30_000 }).catch(() => null), page.keyboard.press("Enter")]);
     return "ok";
   }
   if ("click" in s) {
@@ -217,6 +342,11 @@ async function runStep(page: Page, s: Step, job: Job): Promise<StepResult> {
   if ("expect_url" in s) return new RegExp(s.expect_url).test(page.url()) ? "ok" : "fail";
   if ("pause_if" in s) return (await anyVisible(page, [...(s.pause_if.mfa ?? []), ...(s.pause_if.captcha ?? [])])) ? "pause" : "ok";
   if ("final_ok" in s) return "final_ok";
+  if ("ask_user" in s) return (await page.content()).toLowerCase().includes(s.if_text.toLowerCase()) ? { ask_user: s.ask_user } : "ok";
+  if ("wait_ms" in s) {
+    await new Promise((r) => setTimeout(r, Math.min(20_000, s.wait_ms)));
+    return "ok";
+  }
   if ("screenshot" in s) return "ok"; // session recording keeps the evidence; see README
   if ("done_if" in s) {
     const ok = s.done_if.startsWith("text=")
@@ -241,3 +371,41 @@ export default {
     return new Response("BEraced runner", { status: 200 });
   },
 };
+
+/** Performs one Claude action and describes what happened (never including a secret). */
+async function perform(page: Page, a: AgentAction, job: Job): Promise<string> {
+  const find = async (i: number, selector: string) =>
+    (await page.$(`[data-beraced-idx="${i}"]`)) ?? (await page.waitForSelector(selector, { timeout: 10_000 }).catch(() => null));
+  switch (a.kind) {
+    case "click": {
+      const el = await find(a.i, a.selector);
+      if (!el) return "That element is gone from the page.";
+      await Promise.all([page.waitForNetworkIdle({ idleTime: 800, timeout: 30_000 }).catch(() => null), el.click()]);
+      return `Clicked. Now at ${page.url()}`;
+    }
+    case "type": {
+      const el = await find(a.i, a.selector);
+      if (!el) return "That field is gone from the page.";
+      const value = a.value_ref === "username" ? job.username : a.value_ref === "password" ? job.password
+        : a.value_ref === "new_password" ? (job.new_password ?? "") : (a.text ?? "");
+      if (a.value_ref !== "text" && !hostAllowed(page.url(), job.allowed_domain)) return `Refused: this page isn't on ${job.allowed_domain}.`;
+      if (!value) return `There is no ${a.value_ref.replace("_", " ")} on file.`;
+      await el.click({ clickCount: 3 });
+      await el.type(value, { delay: 40 + Math.floor(Math.random() * 60) });
+      if (a.submit) await Promise.all([page.waitForNetworkIdle({ idleTime: 800, timeout: 30_000 }).catch(() => null), page.keyboard.press("Enter")]);
+      return `Typed the ${a.value_ref === "text" ? "text" : a.value_ref.replace("_", " ")}${a.submit ? " and pressed Enter" : ""}. Now at ${page.url()}`;
+    }
+    case "goto":
+      if (!hostAllowed(a.url, job.allowed_domain)) return `Refused: only pages on ${job.allowed_domain}.`;
+      await page.goto(a.url, { waitUntil: "networkidle2", timeout: 60_000 });
+      return `Opened ${page.url()}`;
+    case "scroll":
+      await page.evaluate(a.direction === "down" ? "window.scrollBy(0, window.innerHeight * 0.8)" : "window.scrollBy(0, -window.innerHeight * 0.8)");
+      return "Scrolled.";
+    case "wait":
+      await new Promise((r) => setTimeout(r, a.seconds * 1000));
+      return "Waited.";
+    default:
+      return "Nothing to do.";
+  }
+}

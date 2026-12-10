@@ -1,8 +1,9 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import { useQueryClient } from "@tanstack/react-query";
 import { Link, useParams } from "react-router-dom";
 import { toast } from "sonner";
 import { format } from "date-fns";
-import { AlertTriangle, Bot, Eye, ExternalLink, FileText, Hand, MonitorPlay, Square } from "lucide-react";
+import { AlertTriangle, Bot, Eye, ExternalLink, FileText, Hand, MonitorPlay, Play, Sparkles, Square } from "lucide-react";
 import { PageHeader } from "@/components/AppLayout";
 import { IssueBadges, StatusPill } from "@/components/Badges";
 import { RequireTwoStep } from "@/components/RequireTwoStep";
@@ -25,7 +26,7 @@ interface Detail extends InvRow {
   notes: string | null; unattended_ok: boolean; delete_url: string | null; privacy_url: string | null; privacy_email: string | null;
   directory_notes: string | null; grace_period_days: number | null; deactivates_only: boolean; compromised_count: number;
 }
-interface RunItem { id: string; action: string; tier: string; status: string; current_step: string | null; needs_you_reason: string | null; live_view_url: string | null; error: string | null; queued_at: string }
+interface RunItem { id: string; action: string; tier: string; mode: string; status: string; current_step: string | null; needs_you_reason: string | null; live_view_url: string | null; error: string | null; queued_at: string }
 interface Approval { id: string; action: string; unattended: boolean; approved_at: string; expires_at: string; used_at: string | null; revoked_at: string | null }
 interface Ev { id: number; kind: string; message: string; created_at: string }
 
@@ -40,7 +41,20 @@ export default function AccountDetail() {
   const runs = useRows<RunItem[]>(["run_items", id], () => supabase.from("run_items").select("*").eq("account_id", id).order("queued_at", { ascending: false }).limit(10));
   const approvals = useRows<Approval[]>(["approvals", id], () => supabase.from("approvals").select("*").eq("account_id", id).order("approved_at", { ascending: false }));
   const events = useRows<Ev[]>(["events", id], () => supabase.from("account_events").select("id,kind,message,created_at").eq("account_id", id).order("created_at", { ascending: false }).limit(50));
+  const caps = useRows<{ claude: boolean }>(["automation", "capabilities"], () => fn<{ claude: boolean }>("automation", { action: "capabilities" }).then((data) => ({ data, error: null })));
   const gas = useRows<{ id: string; label: string; gmail_connected_at: string | null }[]>(["google_accounts", "list2"], () => supabase.from("google_accounts").select("id,label,gmail_connected_at"));
+  // while a run is going, refresh its status every few seconds (final OK, codes, progress)
+  const qc = useQueryClient();
+  const running = runs.data?.some((r) => ["queued", "running", "needs_you", "waiting_final_ok"].includes(r.status));
+  useEffect(() => {
+    if (!running) return;
+    const t = setInterval(() => {
+      qc.invalidateQueries({ queryKey: ["run_items", id] });
+      qc.invalidateQueries({ queryKey: ["events", id] });
+      qc.invalidateQueries({ queryKey: ["accounts", id] });
+    }, 4000);
+    return () => clearInterval(t);
+  }, [running, qc, id]);
   const [pw, setPw] = useState<string | null>(null);
   const [approveOpen, setApproveOpen] = useState(false);
   const [letterOpen, setLetterOpen] = useState(false);
@@ -55,14 +69,17 @@ export default function AccountDetail() {
     if (!r.ok) toast.message(r.reason ?? "This needs you first");
     else toast.success("Started. Watch it below.");
   }, ["run_items", "accounts", "events", "needs-count"]);
-  const runAction = useSave((v: { action: string; run_item_id: string }) => fn("automation", v), ["run_items", "accounts", "events"]);
+  const runAction = useSave((v: { action: string; run_item_id: string }) => fn("automation", v), ["run_items", "accounts", "events", "needs-count"]);
   const resolve = useSave((outcome: string) => fn("automation", { action: "resolve", account_id: id, outcome }), ["accounts", "events", "run_items", "needs-count"], "Saved");
   const revoke = useSave((approval_id: string) => fn("automation", { action: "revoke", approval_id }), ["approvals"], "Approval withdrawn");
 
   if (!a.data) return <p className="text-muted-foreground">Loading…</p>;
   const acc = a.data;
   const auto = AUTO_FOR[acc.chosen_action];
-  const automated = auto ? acc.automated_actions.includes(auto) : false;
+  const byRecipe = auto ? acc.automated_actions.includes(auto) : false;
+  // no recipe yet: BEraced's assistant (Claude) finds the way in a run the user watches
+  const byClaude = !byRecipe && Boolean(auto) && Boolean(caps.data?.claude);
+  const automated = byRecipe || (byClaude && acc.has_password);
   const active = runs.data?.find((r) => ["queued", "running", "needs_you", "waiting_final_ok"].includes(r.status) && r.tier === "automated");
   const validApproval = approvals.data?.find((p) => p.action === auto && !p.used_at && !p.revoked_at && new Date(p.expires_at) > new Date());
 
@@ -108,7 +125,9 @@ export default function AccountDetail() {
               <PlanSteps action={acc.chosen_action} acc={acc} automated={automated} />
               {automated ? (
                 <div className="mt-4 space-y-3">
-                  <div className="flex items-center gap-2 text-sm"><Bot className="h-4 w-4 text-primary" /> BEraced can do this automatically in a browser you can watch.
+                  <div className="flex items-center gap-2 text-sm"><Bot className="h-4 w-4 shrink-0 text-primary" />
+                    {byRecipe ? "BEraced can do this automatically in a browser you can watch."
+                      : "BEraced's assistant will sign in and find the way on this site, in a browser you watch. It stops for your OK before any final delete or remove button, and asks you for sign-in codes."}
                     {!ent.has("automation_runs") && <Link to="/billing" className="underline">Automated runs aren't in your plan.</Link>}</div>
                   {validApproval ? (
                     <div className="rounded-md bg-emerald-50 p-3 text-sm">
@@ -124,9 +143,15 @@ export default function AccountDetail() {
                     </RequireTwoStep>
                   )}
                   {active && <LiveRun r={active} site={acc.site_name} onAction={(action) => runAction.mutate({ action, run_item_id: active.id })} />}
+                  {byClaude && !active && <p className="text-xs text-muted-foreground">The first time BEraced does a site, you watch. When it works, BEraced remembers the steps for next time.</p>}
                 </div>
               ) : (
-                <Assisted acc={acc} onResolve={(o) => resolve.mutate(o)} />
+                <>
+                  {byClaude && !acc.has_password && (
+                    <p className="mt-3 text-sm text-muted-foreground"><Bot className="mr-1 inline h-4 w-4" />BEraced's assistant could do this for you once this account's password is saved. <Link to="/import" className="underline">Import your passwords</Link>.</p>
+                  )}
+                  <Assisted acc={acc} canAsk={Boolean(caps.data?.claude)} onResolve={(o) => resolve.mutate(o)} />
+                </>
               )}
               <div className="mt-4 border-t pt-3 text-sm">
                 <button className="inline-flex items-center gap-1 underline" onClick={() => setLetterOpen(true)}><FileText className="h-4 w-4" /> Send a privacy law request instead</button>
@@ -234,23 +259,28 @@ function ApproveDialog({ open, onOpenChange, acc, action, canUnattended }: { ope
   );
 }
 
-function LiveRun({ r, site, onAction }: { r: RunItem; site: string; onAction: (a: "final_ok" | "stop") => void }) {
+function LiveRun({ r, site, onAction }: { r: RunItem; site: string; onAction: (a: "final_ok" | "stop" | "resume") => void }) {
   return (
     <div className={cn("rounded-md border p-3 text-sm", r.status === "needs_you" || r.status === "waiting_final_ok" ? "border-amber-300 bg-amber-50" : "bg-muted/40")}>
       <div className="font-medium">{r.status === "queued" ? "Waiting to start…" : r.status === "waiting_final_ok" ? `Ready for the final step on ${site}` : r.status === "needs_you" ? `${site} needs you` : "Running"}</div>
       {r.current_step && <p className="mt-1">Now: {r.current_step}</p>}
       {r.needs_you_reason === "mfa" && <p className="mt-1">Enter the sign-in code the site sent you, in the live view.</p>}
       {r.needs_you_reason === "captcha" && <p className="mt-1">Solve the CAPTCHA in the live view.</p>}
+      {r.status === "needs_you" && <p className="mt-1">When you've done it in the live view, press Continue.</p>}
+      {r.mode === "claude" && r.status === "running" && <p className="mt-1 text-xs text-muted-foreground">BEraced's assistant is working out the steps on this site. You can watch in the live view.</p>}
       <div className="mt-2 flex flex-wrap gap-2">
         {r.live_view_url && <Button size="sm" variant="outline" asChild><a href={r.live_view_url} target="_blank" rel="noreferrer"><MonitorPlay className="mr-1 h-4 w-4" /> Open live view</a></Button>}
         {r.status === "waiting_final_ok" && <Button size="sm" variant="destructive" onClick={() => onAction("final_ok")}><Hand className="mr-1 h-4 w-4" /> OK: press the final button</Button>}
+        {r.status === "needs_you" && <Button size="sm" onClick={() => onAction("resume")}><Play className="mr-1 h-4 w-4" /> Continue</Button>}
         <Button size="sm" variant="ghost" onClick={() => onAction("stop")}><Square className="mr-1 h-4 w-4" /> Stop now</Button>
       </div>
     </div>
   );
 }
 
-function Assisted({ acc, onResolve }: { acc: Detail; onResolve: (o: string) => void }) {
+function Assisted({ acc, canAsk, onResolve }: { acc: Detail; canAsk: boolean; onResolve: (o: string) => void }) {
+  const [guide, setGuide] = useState<string | null>(null);
+  const ask = useSave(async () => setGuide((await fn<{ text: string }>("automation", { action: "guide", account_id: acc.id })).text), []);
   return (
     <div className="mt-4 space-y-3 text-sm">
       <div className="rounded-md bg-muted/40 p-3">
@@ -261,6 +291,11 @@ function Assisted({ acc, onResolve }: { acc: Detail; onResolve: (o: string) => v
           <li>Follow the steps above, then come back and record what happened.</li>
         </ol>
       </div>
+      {canAsk && (guide
+        ? <div className="rounded-md border p-3"><div className="mb-1 flex items-center gap-1 font-medium"><Sparkles className="h-4 w-4 text-primary" /> Steps for {acc.site_name}</div>
+            <p className="whitespace-pre-wrap">{guide}</p>
+            <p className="mt-2 text-xs text-muted-foreground">Written by BEraced's assistant (Claude). Sites change their menus, so check as you go.</p></div>
+        : <Button size="sm" variant="outline" disabled={ask.isPending} onClick={() => ask.mutate(undefined)}><Sparkles className="mr-1 h-4 w-4" />{ask.isPending ? "Writing steps…" : `Show me how on ${acc.site_name}`}</Button>)}
       <div className="flex flex-wrap gap-2">
         <Button size="sm" onClick={() => onResolve("done")}>It's done</Button>
         <Button size="sm" variant="outline" onClick={() => onResolve("deactivated")}>Only deactivated</Button>

@@ -20,7 +20,7 @@ import { AdminUsers } from "@/pages/AdminUsers";
 
 interface PF { plan_id: string; feature_key: string; enabled: boolean; limit_value: number | null; addon_price_month_cents: number | null }
 interface Feature { key: string; name: string; sort: number }
-interface Recipe { id: string; domain: string; action: string; version: number; status: string; steps: unknown; checksum: string; last_success_at: string | null; last_failure_at: string | null; failure_note: string | null }
+interface Recipe { id: string; domain: string; action: string; version: number; status: string; steps: unknown; checksum: string; last_success_at: string | null; last_failure_at: string | null; failure_note: string | null; source: string; review_note: string | null }
 interface Notice { id: string; country: string; region: string | null; severity: string; title: string; body: string; sort: number }
 
 const dollars = (c: number | null) => (c == null ? "" : (c / 100).toString());
@@ -131,6 +131,7 @@ function Recipes() {
 
   return (
     <div>
+      <ClaudeAdmin />
       <div className="mb-3 flex gap-2">
         <Input placeholder="Filter by domain" value={q} onChange={(e) => setQ(e.target.value)} className="max-w-xs" />
         <Button onClick={() => setEdit({ action: "delete_account", status: "draft", version: 1, steps: "[\n  \n]" })}><Plus className="mr-1 h-4 w-4" />New recipe</Button>
@@ -140,7 +141,7 @@ function Recipes() {
         {rows.length === 0 && <div className="p-3 text-muted-foreground">No recipes yet.</div>}
         {rows.map((r) => (
           <button key={r.id} className="flex w-full items-center gap-3 p-2.5 text-left hover:bg-muted/50" onClick={() => setEdit({ ...r, steps: JSON.stringify(r.steps, null, 2) })}>
-            <span className="flex-1 font-medium">{r.domain}</span>
+            <span className="flex-1 font-medium">{r.domain}{r.source === "claude" && <span className="ml-2 rounded bg-primary/10 px-1.5 py-0.5 text-[10px] font-normal text-primary">learned by Claude</span>}</span>
             <span className="w-32 text-xs">{r.action.replace(/_/g, " ")} v{r.version}</span>
             <span className={`w-16 text-xs ${RECIPE_TONE[r.status]}`}>{r.status}</span>
             <span className="w-40 text-xs text-muted-foreground">{r.last_success_at ? `worked ${new Date(r.last_success_at).toLocaleDateString()}` : "never succeeded"}</span>
@@ -169,11 +170,51 @@ function Recipes() {
             </div>
             <div><Label>Steps (JSON)</Label><Textarea className="h-72 font-mono text-xs" value={String(edit.steps ?? "")} onChange={(e) => setEdit({ ...edit, steps: e.target.value })} /></div>
             {edit.failure_note && <p className="text-xs text-red-700">Last failure: {edit.failure_note}</p>}
+            {edit.review_note && <p className="text-xs text-amber-800">Needs review before it's made Active: {edit.review_note}</p>}
             <DialogFooter><Button onClick={() => save.mutate(edit, { onSuccess: () => setEdit(null) })} disabled={save.isPending || !edit.domain}>Save</Button></DialogFooter>
           </DialogContent>
         </Dialog>
       )}
     </div>
+  );
+}
+
+// Opus 5.5 list prices per million tokens; the estimate ignores prompt-cache discounts, so real cost is lower.
+const IN_PER_M = 4;
+const OUT_PER_M = 20;
+
+function ClaudeAdmin() {
+  const setting = useRows<{ value: string }>(["app_settings", "ai_runs"], () => supabase.from("app_settings").select("value").eq("key", "ai_runs").maybeSingle());
+  const start = new Date();
+  start.setDate(1);
+  start.setHours(0, 0, 0, 0);
+  const usage = useRows<{ status: string; ai_turns: number; ai_input_tokens: number; ai_output_tokens: number }[]>(["run_items", "claude-usage"], () =>
+    supabase.from("run_items").select("status, ai_turns, ai_input_tokens, ai_output_tokens").eq("mode", "claude").gte("queued_at", start.toISOString()));
+  const save = useSave(async (value: string) => {
+    const { error } = await supabase.from("app_settings").upsert({ key: "ai_runs", value, updated_at: new Date().toISOString() });
+    if (error) throw error;
+  }, ["app_settings"], "Saved");
+  const rows = usage.data ?? [];
+  const tin = rows.reduce((n, r) => n + r.ai_input_tokens, 0);
+  const tout = rows.reduce((n, r) => n + r.ai_output_tokens, 0);
+  const cost = (tin * IN_PER_M + tout * OUT_PER_M) / 1e6;
+  return (
+    <section className="mb-4 rounded-lg border bg-card p-4 text-sm">
+      <h3 className="font-medium">BEraced's assistant (Claude)</h3>
+      <p className="mt-1 text-muted-foreground">On sites without a recipe, Claude signs in and finds the way in a run the user watches, stopping for their OK before any irreversible click. Each success is saved below as a recipe ("learned by Claude"). Needs the ANTHROPIC_API_KEY function secret.</p>
+      <div className="mt-3 flex flex-wrap items-center gap-3">
+        <Label>Who can start Claude runs</Label>
+        <Select value={setting.data?.value ?? "users"} onValueChange={(v) => save.mutate(v)}>
+          <SelectTrigger className="w-56"><SelectValue /></SelectTrigger>
+          <SelectContent>
+            <SelectItem value="users">Everyone (watched runs)</SelectItem>
+            <SelectItem value="admins">Admins only</SelectItem>
+            <SelectItem value="off">Off</SelectItem>
+          </SelectContent>
+        </Select>
+      </div>
+      <p className="mt-3">This month: {rows.length} Claude runs ({rows.filter((r) => r.status === "done").length} finished), {rows.reduce((n, r) => n + r.ai_turns, 0)} steps, about ${cost.toFixed(2)} in Claude usage.</p>
+    </section>
   );
 }
 

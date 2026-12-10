@@ -16,6 +16,9 @@ rest, or with a legal deletion letter. Runs at **beraced.com**.
 - Shared pure TypeScript in `supabase/functions/_shared/` is used by both the functions and the website (`@shared/...`).
 - Cloudflare Worker static assets for the site (`wrangler.jsonc`).
 - A second Worker, `runner/`, drives Cloudflare Browser Run (headless Chrome) through Workflows for automated sign-ins.
+  - Recipe runs replay saved steps. Claude-guided runs (`run_items.mode = 'claude'`) look at the page each turn and ask the `automation` function (`runner_ai_next`) for the next action; Claude is called only from there (`_shared/claude.ts`, checks in `_shared/browser-agent.ts`).
+  - A Claude run is always watched: every irreversible click waits for the user's OK, passwords are typed by the runner (Claude never sees them) and only on the account's own domain. A successful run is saved as a new recipe version (`source = 'claude'`); it runs unattended only after a further watched success. Doubtful learned recipes are saved as drafts for review (Admin > Recipes).
+  - Admin > Claude assistant: who may start Claude runs (`app_settings.ai_runs`: users, admins, off) and this month's runs and estimated cost.
 - Services:
   - Stripe for subscriptions.
   - Resend for email.
@@ -95,6 +98,7 @@ Do these in order. Nothing secret goes in the repository or in chat.
 | `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN`, `TWILIO_FROM` | Optional. Texts need BEraced's own A2P 10DLC campaign; MPP's campaign doesn't cover it |
 | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `OAUTH_STATE_SECRET` | Gmail connect (step 6); state secret = `openssl rand -hex 32` |
 | `RUNNER_URL`, `RUNNER_SECRET` | Runner Worker URL, and a shared secret (`openssl rand -hex 32`) |
+| `ANTHROPIC_API_KEY` | Claude for guided runs and "Show me how" guides (console.anthropic.com > API keys). Optional `CLAUDE_MODEL` (default `claude-opus-5-5`) and `CLAUDE_EFFORT` (default `medium`) |
 
 ### 4. Stripe
 - Webhook endpoint `https://<ref>.supabase.co/functions/v1/stripe-webhook` with these events:
@@ -114,6 +118,7 @@ Do these in order. Nothing secret goes in the repository or in chat.
   - `RUNNER_SECRET`: the same value as the function secret.
   - `SUPABASE_FN_URL`: `https://<ref>.supabase.co/functions/v1`.
 - Browser Run on the Workers Paid plan ($5/month) includes 10 browser hours a month, then $0.09 an hour.
+- The runner deploy (`deploy-runner.yml`) runs only when the repository variable `RUNNER_ENABLED` is `true`.
 
 ### 6. Gmail (optional feature)
 1. Google Cloud: create an OAuth client (Web), with redirect URI `https://<ref>.supabase.co/functions/v1/google`.

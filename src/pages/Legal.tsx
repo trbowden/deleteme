@@ -52,6 +52,7 @@ function Privacy() {
         <li>The first 5 characters of a hash of each password go to Have I Been Pwned's Pwned Passwords service; your password never does.</li>
         <li>With your own key, your email addresses go to Have I Been Pwned to look up breaches.</li>
         <li>A password is only ever typed into the sign-in page of the site it belongs to, during a run you approved.</li>
+        <li>When BEraced's assistant works a site for you (a watched run you started), the page's address, visible text and a screenshot go to Anthropic's Claude to choose the next step, and the site's name to write how-to guides. Your passwords are never sent: our robot types them itself, only on that site's own pages. Anthropic does not train on this data.</li>
         <li>Payments are handled by Stripe; emails by Resend; optional texts by Twilio.</li>
       </ul>
       <p>We do not sell your data or use it for advertising. Every time a password is used or shown, it is recorded in your Activity log.</p>
