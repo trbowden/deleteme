@@ -71,9 +71,14 @@ function vapid(): boolean {
 }
 
 async function sendPush(admin: SupabaseClient, userId: string, n: Note): Promise<boolean> {
-  if (!vapid()) return false;
+  return (await pushTo(admin, userId, n)).sent > 0;
+}
+
+/** Sends to every device the user turned on; returns how many devices there are and how many took it. */
+export async function pushTo(admin: SupabaseClient, userId: string, n: Note): Promise<{ configured: boolean; devices: number; sent: number }> {
+  if (!vapid()) return { configured: false, devices: 0, sent: 0 };
   const { data: subs } = await admin.from("push_subscriptions").select("id, endpoint, p256dh, auth").eq("user_id", userId);
-  let any = false;
+  let sent = 0;
   for (const s of subs ?? []) {
     try {
       await webpush.sendNotification(
@@ -81,14 +86,14 @@ async function sendPush(admin: SupabaseClient, userId: string, n: Note): Promise
         JSON.stringify({ title: n.title, body: n.body, link: n.link ?? "/" }),
         { TTL: 86400 },
       );
-      any = true;
+      sent++;
     } catch (e) {
       const code = (e as { statusCode?: number }).statusCode;
       if (code === 404 || code === 410) await admin.from("push_subscriptions").delete().eq("id", s.id);
       else console.error("push", code, e);
     }
   }
-  return any;
+  return { configured: true, devices: subs?.length ?? 0, sent };
 }
 
 export async function notify(admin: SupabaseClient, userId: string, n: Note): Promise<void> {

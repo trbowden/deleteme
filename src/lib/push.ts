@@ -41,3 +41,19 @@ export async function disablePushHere() {
     await sub.unsubscribe();
   }
 }
+
+export type PushTest = { configured: boolean; devices: number; sent: number };
+
+/** Asks the server to send a test notification to each device the user turned on. */
+export async function sendTestPush(): Promise<PushTest> {
+  const { fn } = await import("@/integrations/supabase/client");
+  return fn<PushTest>("vault", { action: "test_push" });
+}
+
+/** A plain explanation of a test result, for a toast. */
+export function testResultMessage(r: PushTest): { ok: boolean; text: string } {
+  if (!r.configured) return { ok: false, text: "Desktop notifications aren't set up on the server yet (VAPID keys missing)." };
+  if (!r.devices) return { ok: false, text: "No device is turned on yet. Switch on desktop notifications first." };
+  if (!r.sent) return { ok: false, text: "The test couldn't be delivered. Turn desktop notifications off and on again on this device." };
+  return { ok: true, text: `Test sent to ${r.sent} device${r.sent === 1 ? "" : "s"}. It should pop up within a few seconds. Nothing? Check that your computer allows notifications from this browser (Mac: System Settings > Notifications; Windows: Settings > System > Notifications) and that Do Not Disturb or Focus is off.` };
+}

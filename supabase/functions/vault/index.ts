@@ -5,6 +5,7 @@
 //   add_account     { site, url?, username, password?, google_account_id? }
 //   save_hibp_key   { key | null }
 //   check_now       { account_ids? }                              -> password checks now (small batches)
+//   test_push       {}                                            -> a test desktop notification to each of your devices
 //   delete_my_data  { confirm: "DELETE" }                         -> deletes the login and everything
 // Storing or reading passwords needs two-step sign-in (aal2).
 import { HttpError, requireUser, serve, str, uuid } from "../_shared/auth.ts";
@@ -14,6 +15,7 @@ import { strength } from "../_shared/strength.ts";
 import { checkPasswords } from "../_shared/checks.ts";
 import { logEvent } from "../_shared/events.ts";
 import { stripe } from "../_shared/stripe.ts";
+import { pushTo } from "../_shared/notify.ts";
 import type { CsvLogin } from "../_shared/csv.ts";
 import type { SupabaseClient } from "npm:@supabase/supabase-js@2";
 
@@ -46,6 +48,14 @@ async function storePassword(admin: SupabaseClient, keys: UserKeys, accountId: s
 
 serve(async (req, body) => {
   const action = String(body.action ?? "");
+
+  if (action === "test_push") {
+    // no password involved, so no two-step needed
+    const { admin, user } = await requireUser(req);
+    return await pushTo(admin, user.id, {
+      kind: "test", title: "Test from DeleteMe", body: "Desktop notifications work on this device. You'll get alerts like this when a password leaks or a run needs you.", link: "/settings",
+    });
+  }
 
   if (action === "delete_my_data") {
     const caller = await requireUser(req);
