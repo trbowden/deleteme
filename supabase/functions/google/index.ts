@@ -50,7 +50,10 @@ async function callback(url: URL): Promise<Response> {
     }),
   });
   const tok = await res.json();
-  if (!res.ok || !tok.refresh_token) return back("gmail=failed");
+  if (!res.ok || !tok.refresh_token) {
+    console.error("gmail token exchange", res.status, tok?.error, tok?.error_description);
+    return back("gmail=failed");
+  }
   const admin = adminClient();
   // the Gmail signed in must be the Google account the user picked
   const info = await (await fetch("https://openidconnect.googleapis.com/v1/userinfo", { headers: { Authorization: `Bearer ${tok.access_token}` } })).json();
@@ -174,7 +177,15 @@ async function handle(req: Request, body: Record<string, unknown>): Promise<unkn
 
 Deno.serve(async (req) => {
   const cors = corsFor(req);
-  if (req.method === "GET") return callback(new URL(req.url));
+  if (req.method === "GET") {
+    try {
+      return await callback(new URL(req.url));
+    } catch (e) {
+      // never leave the person on a blank error page: back to the app with a message
+      console.error("gmail callback", e);
+      return Response.redirect(`${appOrigin()}/google-accounts?gmail=failed`, 302);
+    }
+  }
   if (req.method === "OPTIONS") return new Response("ok", { headers: cors });
   if (req.method !== "POST") return new Response("Method not allowed", { status: 405 });
   try {
