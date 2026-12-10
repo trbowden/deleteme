@@ -10,6 +10,7 @@ import { supabase, useRows, useSave } from "@/hooks/useDb";
 import { fn } from "@/integrations/supabase/client";
 import { useEntitlements } from "@/lib/entitlements";
 import { JOBS } from "@/lib/labels";
+import { PushPrompt } from "@/components/PushPrompt";
 import type { ScoreResult } from "@shared/score.ts";
 
 interface GA { id: string; label: string; color: string; email: string | null; score: number | null; score_details: ScoreResult | null; last_import_at: string | null }
@@ -29,6 +30,7 @@ export default function Dashboard() {
   if (gas.data && !gas.data.length) {
     return (
       <div>
+        <PushPrompt />
         <PageHeader title="Let's get started" subtitle="Three steps to your first security report." />
         <ol className="space-y-3">
           {[
@@ -48,6 +50,7 @@ export default function Dashboard() {
 
   return (
     <div>
+      <PushPrompt />
       <PageHeader title="Dashboard" subtitle={`Plan: ${ent.plan.charAt(0).toUpperCase() + ent.plan.slice(1)}`}
         actions={<Button variant="outline" onClick={() => scan.mutate(undefined, { onSuccess: (r: { report?: string }) => { toast.success(r?.report ?? "Scan finished"); } })} disabled={scan.isPending}>
           <RefreshCw className={`mr-2 h-4 w-4 ${scan.isPending ? "animate-spin" : ""}`} />{scan.isPending ? "Scanning…" : "Scan all now"}</Button>} />

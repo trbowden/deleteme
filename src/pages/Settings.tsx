@@ -15,7 +15,7 @@ import { supabase } from "@/hooks/useDb";
 import { fn } from "@/integrations/supabase/client";
 import { useAuth } from "@/lib/auth";
 import { COUNTRIES, US_STATES } from "@/lib/geo";
-import { disablePushHere, enablePush, pushSupported, thisDevicePushOn } from "@/lib/push";
+import { disablePushHere, enablePush, pushSupported, sendTestPush, testResultMessage, thisDevicePushOn } from "@/lib/push";
 
 const zones = (): string[] => {
   try { return (Intl as unknown as { supportedValuesOf: (k: string) => string[] }).supportedValuesOf("timeZone"); }
@@ -39,6 +39,7 @@ export default function Settings() {
   const [phone, setPhone] = useState("");
   const [smsConsent, setSmsConsent] = useState(false);
   const [pushHere, setPushHere] = useState(false);
+  const [testing, setTesting] = useState(false);
   const [hibpKey, setHibpKey] = useState("");
   const [deleteText, setDeleteText] = useState("");
 
@@ -56,6 +57,16 @@ export default function Settings() {
     if (error) return toast.error(error.message);
     await refresh();
     toast.success(msg);
+  }
+
+  async function testPush() {
+    setTesting(true);
+    try {
+      const m = testResultMessage(await sendTestPush());
+      if (m.ok) toast.success(m.text, { duration: 12000 });
+      else toast.error(m.text);
+    } catch (e) { toast.error((e as Error).message); }
+    setTesting(false);
   }
 
   async function togglePush(on: boolean) {
@@ -145,6 +156,15 @@ export default function Settings() {
         <Row label="Desktop notifications" help={pushSupported() ? "Pop-ups from this browser, even when DeleteMe isn't open. Turn on for each computer or phone you use." : "This browser or site isn't set up for desktop notifications."}>
           <Switch checked={pushHere && profile.notify_push} disabled={!pushSupported()} onCheckedChange={togglePush} aria-label="Desktop notifications" />
         </Row>
+        {pushHere && profile.notify_push && (
+          <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+            <Button size="sm" variant="outline" disabled={testing} onClick={testPush}>{testing ? "Sending…" : "Send a test notification"}</Button>
+            <span>Sends a sample alert to every computer and phone where you've turned this on.</span>
+          </div>
+        )}
+        {pushSupported() && typeof Notification !== "undefined" && Notification.permission === "denied" && (
+          <p className="text-xs text-amber-700">Your browser is blocking notifications from DeleteMe. To allow them, click the lock or settings icon next to the web address, set Notifications to Allow, reload the page, then turn the switch on.</p>
+        )}
         <Row label="Email" help={`To ${profile.email}.`}>
           <Switch checked={profile.notify_email} onCheckedChange={(v) => update({ notify_email: v })} aria-label="Email notifications" />
         </Row>
