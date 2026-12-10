@@ -5,6 +5,7 @@ import { ExternalLink } from "lucide-react";
 import { PageHeader } from "@/components/AppLayout";
 import { Confirm } from "@/components/Confirm";
 import { RequireTwoStep } from "@/components/RequireTwoStep";
+import { PushTestHelp } from "@/components/PushTestHelp";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -40,6 +41,7 @@ export default function Settings() {
   const [smsConsent, setSmsConsent] = useState(false);
   const [pushHere, setPushHere] = useState(false);
   const [testing, setTesting] = useState(false);
+  const [testSent, setTestSent] = useState(false);
   const [hibpKey, setHibpKey] = useState("");
   const [deleteText, setDeleteText] = useState("");
 
@@ -63,7 +65,7 @@ export default function Settings() {
     setTesting(true);
     try {
       const m = testResultMessage(await sendTestPush());
-      if (m.ok) toast.success(m.text, { duration: 12000 });
+      if (m.ok) { toast.success(m.text, { duration: 8000 }); setTestSent(true); }
       else toast.error(m.text);
     } catch (e) { toast.error((e as Error).message); }
     setTesting(false);
@@ -159,9 +161,10 @@ export default function Settings() {
         {pushHere && profile.notify_push && (
           <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
             <Button size="sm" variant="outline" disabled={testing} onClick={testPush}>{testing ? "Sending…" : "Send a test notification"}</Button>
-            <span>Sends a sample alert to every computer and phone where you've turned this on.</span>
+            <span>Sends a sample alert, so you can see what one looks like and check it gets through.</span>
           </div>
         )}
+        {testSent && <PushTestHelp onClose={() => setTestSent(false)} />}
         {pushSupported() && typeof Notification !== "undefined" && Notification.permission === "denied" && (
           <p className="text-xs text-amber-700">Your browser is blocking notifications from DeleteMe. To allow them, click the lock or settings icon next to the web address, set Notifications to Allow, reload the page, then turn the switch on.</p>
         )}

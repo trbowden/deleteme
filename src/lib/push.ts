@@ -50,10 +50,20 @@ export async function sendTestPush(): Promise<PushTest> {
   return fn<PushTest>("vault", { action: "test_push" });
 }
 
-/** A plain explanation of a test result, for a toast. */
+/** The browser this is, by its everyday name, so help can name it. */
+export function browserName(): string {
+  const ua = navigator.userAgent;
+  if (/Edg\//.test(ua)) return "Microsoft Edge";
+  if (/Firefox\//.test(ua)) return "Firefox";
+  if (/Chrome\//.test(ua)) return "Google Chrome";
+  if (/Safari\//.test(ua)) return "Safari";
+  return "your browser";
+}
+
+/** A short, plain message for a test result, for a toast. */
 export function testResultMessage(r: PushTest): { ok: boolean; text: string } {
-  if (!r.configured) return { ok: false, text: "Desktop notifications aren't set up on the server yet (VAPID keys missing)." };
-  if (!r.devices) return { ok: false, text: "No device is turned on yet. Switch on desktop notifications first." };
-  if (!r.sent) return { ok: false, text: "The test couldn't be delivered. Turn desktop notifications off and on again on this device." };
-  return { ok: true, text: `Test sent to ${r.sent} device${r.sent === 1 ? "" : "s"}. It should pop up within a few seconds. Nothing? Check that your computer allows notifications from this browser (Mac: System Settings > Notifications; Windows: Settings > System > Notifications) and that Do Not Disturb or Focus is off.` };
+  if (!r.configured) return { ok: false, text: "Desktop notifications aren't set up on the server yet. Please contact support." };
+  if (!r.devices) return { ok: false, text: "Desktop notifications aren't on for any computer yet. Turn on the switch first." };
+  if (!r.sent) return { ok: false, text: "The test couldn't reach this computer. Turn the switch off, then on again, and send another test." };
+  return { ok: true, text: `Test sent. Within a few seconds, a notice titled "Test from DeleteMe" should appear in a corner of your screen (top right on a Mac, bottom right on Windows).` };
 }

@@ -44,7 +44,7 @@ export function PushPrompt() {
       await refresh();
       setShow(false);
       const m = testResultMessage(await sendTestPush());
-      if (m.ok) toast.success(`Desktop notifications are on for this device. ${m.text}`, { duration: 12000 });
+      if (m.ok) toast.success(`Desktop notifications are on for this computer. ${m.text} Didn't see it? Settings > Notifications has a test button and step-by-step help.`, { duration: 12000 });
       else toast.error(m.text);
     } catch (e) {
       toast.error((e as Error).message);
