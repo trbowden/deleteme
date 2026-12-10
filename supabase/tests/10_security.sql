@@ -152,3 +152,10 @@ do $$ begin
 end $$;
 select set_config('request.jwt.claim.sub', '', false), set_config('request.jwt.claim.role', '', false);
 update public.profiles set suspended_at = null where id = '00000000-0000-0000-0000-00000000000a';
+
+-- Feature wording: the breach alerts feature has its plain-language name
+do $$ begin
+  if (select name from public.features where key = 'hibp_breaches') <> 'Data breach alerts' then
+    raise exception 'hibp_breaches feature name not updated';
+  end if;
+end $$;
