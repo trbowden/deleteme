@@ -1,5 +1,5 @@
 // Gmail connection and privacy request letters.
-//   GET  ?code=&state=                 Google's OAuth return (then redirects to the app)
+//   POST oauth_return   { code, state, error? }        Google's return, passed on by the page /oauth/google -> { result }
 //   POST connect        { google_account_id }          -> { url } to Google's consent screen
 //   POST disconnect     { google_account_id }
 //   POST discover       {}                             -> Gmail account discovery now
@@ -15,7 +15,9 @@ import { hmacHex } from "../_shared/automation.ts";
 import { logEvent } from "../_shared/events.ts";
 
 const appOrigin = () => (Deno.env.get("APP_ORIGIN") ?? "https://beraced.com").split(",")[0].trim();
-const redirectUri = () => `${Deno.env.get("SUPABASE_URL")}/functions/v1/google`;
+// Google sends people back to BEraced's own address (/oauth/google), so its consent screen can show the app's
+// name once beraced.com is verified. That page hands code and state to the action oauth_return below.
+const redirectUri = () => `${appOrigin()}/oauth/google`;
 const stateSecret = () => {
   const s = Deno.env.get("OAUTH_STATE_SECRET");
   if (!s) throw new HttpError(500, "Gmail connection isn't set up yet (OAUTH_STATE_SECRET missing)");
@@ -33,16 +35,17 @@ async function readState(state: string): Promise<{ u: string; g: string; t: numb
   return Date.now() - p.t < 15 * 60000 ? p : null;
 }
 
-async function callback(url: URL): Promise<Response> {
-  const back = (q: string) => Response.redirect(`${appOrigin()}/google-accounts?${q}`, 302);
-  const st = await readState(url.searchParams.get("state") ?? "");
+/** Finishes Google's return; the result is the query string for /google-accounts. */
+async function finishOAuth(p: URLSearchParams): Promise<string> {
+  const back = (q: string) => q;
+  const st = await readState(p.get("state") ?? "");
   if (!st) return back("gmail=expired");
-  if (url.searchParams.get("error")) return back("gmail=declined");
+  if (p.get("error")) return back("gmail=declined");
   const res = await fetch("https://oauth2.googleapis.com/token", {
     method: "POST",
     headers: { "Content-Type": "application/x-www-form-urlencoded" },
     body: new URLSearchParams({
-      code: url.searchParams.get("code") ?? "",
+      code: p.get("code") ?? "",
       client_id: Deno.env.get("GOOGLE_CLIENT_ID") ?? "",
       client_secret: Deno.env.get("GOOGLE_CLIENT_SECRET") ?? "",
       redirect_uri: redirectUri(),
@@ -177,19 +180,23 @@ async function handle(req: Request, body: Record<string, unknown>): Promise<unkn
 
 Deno.serve(async (req) => {
   const cors = corsFor(req);
-  if (req.method === "GET") {
-    try {
-      return await callback(new URL(req.url));
-    } catch (e) {
-      // never leave the person on a blank error page: back to the app with a message
-      console.error("gmail callback", e);
-      return Response.redirect(`${appOrigin()}/google-accounts?gmail=failed`, 302);
-    }
-  }
   if (req.method === "OPTIONS") return new Response("ok", { headers: cors });
   if (req.method !== "POST") return new Response("Method not allowed", { status: 405 });
   try {
     const body = await req.json().catch(() => ({}));
+    if (body.action === "oauth_return") {
+      // From /oauth/google. No sign-in needed: the signed state says whose Google account this is.
+      let result: string;
+      try {
+        const p = new URLSearchParams();
+        for (const k of ["code", "state", "error"]) if (typeof body[k] === "string") p.set(k, body[k] as string);
+        result = await finishOAuth(p);
+      } catch (e) {
+        console.error("gmail callback", e);
+        result = "gmail=failed";
+      }
+      return new Response(JSON.stringify({ result }), { headers: { ...cors, "Content-Type": "application/json" } });
+    }
     return new Response(JSON.stringify(await handle(req, body)), { headers: { ...cors, "Content-Type": "application/json" } });
   } catch (e) {
     const status = e instanceof HttpError ? e.status : 500;
