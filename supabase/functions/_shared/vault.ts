@@ -1,6 +1,6 @@
 // Password vault: envelope encryption with Web Crypto (works in Deno and Workers).
 //
-//   master key  (function secret VAULT_MASTER_KEY, 32 random bytes, base64)
+//   master key  (function secret VAULT_MASTER_KEY, 32 random bytes: 64 hex characters, or base64)
 //     └─ wraps each user's data key (user_secrets.wrapped_data_key)
 //          ├─ encrypts that user's passwords (credentials.password_ciphertext)
 //          ├─ encrypts their HIBP key and Gmail refresh tokens
@@ -8,6 +8,7 @@
 //
 // A database leak alone reveals no passwords: the master key never touches the database.
 // Every decryption of a password is written to account_events as 'vault_read'.
+import { masterKeyBytes } from "./keyformat.ts";
 import type { SupabaseClient } from "npm:@supabase/supabase-js@2";
 
 const enc = new TextEncoder();
@@ -30,10 +31,11 @@ function masterKey(): Promise<CryptoKey> {
   masterPromise ??= (async () => {
     const raw = Deno.env.get("VAULT_MASTER_KEY");
     if (!raw) throw new Error("The vault is not configured (VAULT_MASTER_KEY missing)");
-    const bytes = unb64(raw.trim());
-    if (bytes.length !== 32) throw new Error("VAULT_MASTER_KEY must be 32 bytes, base64");
+    const bytes = masterKeyBytes(raw);
+    if (bytes.length !== 32) throw new Error("VAULT_MASTER_KEY must be 32 bytes: 64 hex characters (openssl rand -hex 32) or base64");
     return crypto.subtle.importKey("raw", bytes, "AES-GCM", false, ["encrypt", "decrypt"]);
   })();
+  masterPromise.catch(() => { masterPromise = null; }); // a fixed secret works without waiting for a restart
   return masterPromise;
 }
 

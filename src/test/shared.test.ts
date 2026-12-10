@@ -91,3 +91,20 @@ group("score and strength", () => {
     expect(strength("k9#Vt!r2Lq8$wZ4p").score).toBeGreaterThanOrEqual(3);
   });
 });
+
+import { masterKeyBytes } from "@shared/keyformat.ts";
+group("vault master key", () => {
+  it("reads 64 hex characters (openssl rand -hex 32)", () => {
+    const k = masterKeyBytes("00ff".repeat(16) + "\n");
+    expect(k.length).toBe(32);
+    expect(k[0]).toBe(0);
+    expect(k[1]).toBe(255);
+  });
+  it("reads base64 of 32 bytes", () => {
+    expect(masterKeyBytes(btoa("a".repeat(32))).length).toBe(32);
+  });
+  it("rejects anything else", () => {
+    expect(masterKeyBytes("not a key!").length).not.toBe(32);
+    expect(masterKeyBytes("").length).toBe(0);
+  });
+});
