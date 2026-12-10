@@ -39,6 +39,7 @@ export default function Settings() {
   const [phone, setPhone] = useState("");
   const [smsConsent, setSmsConsent] = useState(false);
   const [pushHere, setPushHere] = useState(false);
+  const [testing, setTesting] = useState(false);
   const [hibpKey, setHibpKey] = useState("");
   const [deleteText, setDeleteText] = useState("");
 
@@ -58,7 +59,6 @@ export default function Settings() {
     toast.success(msg);
   }
 
-  const [testing, setTesting] = useState(false);
   async function testPush() {
     setTesting(true);
     try {
