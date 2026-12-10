@@ -14,7 +14,7 @@ import { letter, lawFor, type Law } from "../_shared/letters.ts";
 import { hmacHex } from "../_shared/automation.ts";
 import { logEvent } from "../_shared/events.ts";
 
-const appOrigin = () => (Deno.env.get("APP_ORIGIN") ?? "https://deleteme.marketplatformpro.com").split(",")[0].trim();
+const appOrigin = () => (Deno.env.get("APP_ORIGIN") ?? "https://beraced.com").split(",")[0].trim();
 const redirectUri = () => `${Deno.env.get("SUPABASE_URL")}/functions/v1/google`;
 const stateSecret = () => {
   const s = Deno.env.get("OAUTH_STATE_SECRET");

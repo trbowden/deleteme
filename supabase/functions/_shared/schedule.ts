@@ -1,4 +1,4 @@
-// Schedule timing for DeleteMe: next run times and plain-words descriptions.
+// Schedule timing for BEraced: next run times and plain-words descriptions.
 // Pure TypeScript with no Deno or browser APIs, so the website imports this same file
 // (src/lib/schedule.ts re-exports it) and the two can never disagree.
 

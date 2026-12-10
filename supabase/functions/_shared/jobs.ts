@@ -82,7 +82,7 @@ async function securityScan(admin: SupabaseClient, userId: string, budgetMs: num
       body: [
         newly ? `${newly} saved password${newly === 1 ? " was" : "s were"} found in a data leak.` : "",
         newBreaches ? `${newBreaches} new breach${newBreaches === 1 ? "" : "es"} include your email addresses.` : "",
-        "Open DeleteMe to see which accounts and what to do next.",
+        "Open BEraced to see which accounts and what to do next.",
       ].filter(Boolean).join(" "),
       link: "/accounts?issue=compromised",
     });
@@ -113,7 +113,7 @@ async function deadlineCheck(admin: SupabaseClient, userId: string): Promise<Job
     await notify(admin, userId, {
       kind: "deadline",
       title: "A privacy request is past its legal deadline",
-      body: `No answer recorded for "${r.subject}". DeleteMe has a follow-up letter ready.`,
+      body: `No answer recorded for "${r.subject}". BEraced has a follow-up letter ready.`,
       link: `/requests?id=${r.id}`,
       urgent: true,
     });

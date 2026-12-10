@@ -1,6 +1,6 @@
-# DeleteMe: working rules
+# BEraced: working rules
 
-Account clean-up service at deleteme.marketplatformpro.com. Owner: Tim. See README.md for the stack and setup.
+Account clean-up service at beraced.com. Owner: Tim. See README.md for the stack and setup.
 
 ## The owner's rule
 
@@ -21,5 +21,5 @@ automated actions on other sites, and anything hard to undo.
 - Never put secrets in code, commits or chat. Tim enters them in the Supabase, GitHub or Cloudflare dashboards.
 - Never commit password exports (`*.csv`) or real user data.
 - Automated deletion only with a typed per-site approval, an active recipe that has succeeded with someone
-  watching, and a matching recipe checksum. DeleteMe never sends deletion letters itself; the user sends them.
+  watching, and a matching recipe checksum. BEraced never sends deletion letters itself; the user sends them.
 - Shared logic used by both the website and functions lives in `supabase/functions/_shared/` as pure TypeScript.

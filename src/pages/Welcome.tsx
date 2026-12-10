@@ -43,7 +43,7 @@ export default function Welcome() {
         {noLaw && (
           <div className="rounded-md border border-amber-300 bg-amber-50 p-3 text-sm">
             <div className="font-medium">Your state has no general privacy law with a deletion right yet</div>
-            <p className="mt-1 text-muted-foreground">Companies may refuse a deletion request. DeleteMe will still use each site's own delete option and send polite requests, but can't promise a legal deadline.</p>
+            <p className="mt-1 text-muted-foreground">Companies may refuse a deletion request. BEraced will still use each site's own delete option and send polite requests, but can't promise a legal deadline.</p>
           </div>
         )}
         <p className="text-xs text-muted-foreground">Plain-language summaries, not legal advice. You can change your location in Settings.</p>

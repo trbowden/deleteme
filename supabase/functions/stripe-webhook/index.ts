@@ -32,7 +32,7 @@ Deno.serve(async (req) => {
         if (data) {
           await notify(admin, data.user_id, {
             kind: "billing",
-            title: "Your DeleteMe payment didn't go through",
+            title: "Your BEraced payment didn't go through",
             body: "Please update your card so your plan's features keep working. Scheduled checks continue on the Free plan until it's fixed.",
             link: "/billing",
           });

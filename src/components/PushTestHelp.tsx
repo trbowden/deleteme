@@ -22,7 +22,7 @@ export function PushTestHelp({ onClose }: { onClose: () => void }) {
     <div className="space-y-3 rounded-md border bg-muted/40 p-3 text-sm">
       {answer === null && (
         <div className="flex flex-wrap items-center gap-2">
-          <span className="font-medium">Did a notice titled "Test from DeleteMe" pop up?</span>
+          <span className="font-medium">Did a notice titled "Test from BEraced" pop up?</span>
           <Button size="sm" onClick={() => setAnswer("yes")}>Yes, I saw it</Button>
           <Button size="sm" variant="outline" onClick={() => setAnswer("no")}>No, nothing appeared</Button>
         </div>

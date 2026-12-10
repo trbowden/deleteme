@@ -18,7 +18,7 @@ export function AuthShell({ title, subtitle, children }: { title: string; subtit
   return (
     <div className="flex min-h-screen items-center justify-center bg-muted/40 p-4">
       <div className="w-full max-w-md rounded-xl border bg-card p-6 shadow-sm">
-        <Link to="/" className="text-sm font-semibold text-primary">DeleteMe</Link>
+        <Link to="/" className="text-sm font-semibold text-primary">BEraced</Link>
         <h1 className="mt-3 text-xl font-semibold">{title}</h1>
         {subtitle && <p className="mt-1 text-sm text-muted-foreground">{subtitle}</p>}
         <div className="mt-5">{children}</div>
@@ -73,7 +73,7 @@ export function SignUp() {
   };
 
   return (
-    <AuthShell title="Create your DeleteMe account" subtitle="Free to start. You'll confirm your email address before anything else.">
+    <AuthShell title="Create your BEraced account" subtitle="Free to start. You'll confirm your email address before anything else.">
       <form onSubmit={submit} className="space-y-4">
         <div><Label htmlFor="name">Full name</Label><Input id="name" value={name} onChange={(e) => setName(e.target.value)} required autoComplete="name" />
           <p className="mt-1 text-xs text-muted-foreground">Used to sign privacy request letters in your name.</p></div>
@@ -95,7 +95,7 @@ export function SignUp() {
         <p className="text-xs text-muted-foreground">Where you live decides which privacy laws let you demand deletion. We'll tell you what applies right after you confirm your email.</p>
         <label className="flex items-start gap-2 text-sm">
           <Checkbox checked={terms} onCheckedChange={(v) => setTerms(v === true)} className="mt-0.5" />
-          <span>I agree to the <Link to="/terms" target="_blank" className="underline">Terms of Service</Link> and <Link to="/privacy" target="_blank" className="underline">Privacy Policy</Link>, including that DeleteMe stores my passwords encrypted and signs in to sites only when I approve it.</span>
+          <span>I agree to the <Link to="/terms" target="_blank" className="underline">Terms of Service</Link> and <Link to="/privacy" target="_blank" className="underline">Privacy Policy</Link>, including that BEraced stores my passwords encrypted and signs in to sites only when I approve it.</span>
         </label>
         <Button type="submit" className="w-full" disabled={busy}>{busy ? "Creating…" : "Create account"}</Button>
         <p className="text-center text-sm">Already have an account? <Link to="/signin" className="underline">Sign in</Link></p>
@@ -175,7 +175,7 @@ export function SignIn() {
     nav(params.get("next") ?? (data.user ? "/dashboard" : "/"));
   };
   return (
-    <AuthShell title="Sign in to DeleteMe">
+    <AuthShell title="Sign in to BEraced">
       <form onSubmit={submit} className="space-y-4">
         <div><Label htmlFor="email">Email</Label><Input id="email" type="email" value={email} onChange={(e) => setEmail(e.target.value)} required autoComplete="email" /></div>
         <div><Label htmlFor="pw">Password</Label><Input id="pw" type="password" value={password} onChange={(e) => setPassword(e.target.value)} required autoComplete="current-password" /></div>

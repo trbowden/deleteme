@@ -60,9 +60,9 @@ export function PushPrompt() {
         <div className="min-w-0 flex-1">
           <div className="font-medium">Get desktop alerts on this computer</div>
           <p className="mt-1 text-sm text-muted-foreground">
-            DeleteMe can pop up a notice on this computer when one of your passwords shows up in a data leak,
+            BEraced can pop up a notice on this computer when one of your passwords shows up in a data leak,
             when a clean-up run needs you to approve something, or when a site misses its deadline to answer a privacy request.
-            They appear even when DeleteMe isn't open. You'll still get the same alerts by email.
+            They appear even when BEraced isn't open. You'll still get the same alerts by email.
           </p>
           <p className="mt-1 text-sm text-muted-foreground">
             Click <span className="font-medium">Turn on</span>, then <span className="font-medium">Allow</span> when your browser asks.

@@ -53,7 +53,7 @@ serve(async (req, body) => {
     // no password involved, so no two-step needed
     const { admin, user } = await requireUser(req);
     return await pushTo(admin, user.id, {
-      kind: "test", title: "Test from DeleteMe", body: "Desktop notifications work on this device. You'll get alerts like this when a password leaks or a run needs you.", link: "/settings",
+      kind: "test", title: "Test from BEraced", body: "Desktop notifications work on this device. You'll get alerts like this when a password leaks or a run needs you.", link: "/settings",
     });
   }
 

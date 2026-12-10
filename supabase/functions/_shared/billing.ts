@@ -1,4 +1,4 @@
-// Stripe Billing for DeleteMe plans and add-ons.
+// Stripe Billing for BEraced plans and add-ons.
 // Products and prices are created on first use from the plans table, found again by lookup key:
 //   plan:  deleteme_<plan>_<month|year>_<cents>     (price metadata plan_id)
 //   addon: deleteme_addon_<feature>_<cents>         (price metadata addon)
@@ -20,7 +20,8 @@ type Sub = {
 
 async function product(id: string, name: string): Promise<string> {
   try {
-    const p = await stripe<{ id: string }>("GET", `products/${id}`);
+    const p = await stripe<{ id: string; name: string }>("GET", `products/${id}`);
+    if (p.name !== name) await stripe("POST", `products/${id}`, { name }); // keeps the name current after a rename
     return p.id;
   } catch {
     const p = await stripe<{ id: string }>("POST", "products", { id, name }, `product-${id}`);
@@ -40,7 +41,7 @@ export async function planPrice(plan: { id: string; name: string; price_month_ce
   if (!cents) throw new Error("This plan has no price for that billing period");
   const lookup = `deleteme_${plan.id}_${interval}_${cents}`;
   return priceFor(lookup, async () => ({
-    product: await product(`deleteme_${plan.id}`, `DeleteMe ${plan.name}`),
+    product: await product(`deleteme_${plan.id}`, `BEraced ${plan.name}`),
     currency: "usd",
     unit_amount: cents,
     recurring: { interval },
@@ -52,7 +53,7 @@ export async function addonPrice(featureKey: string, featureName: string, cents:
   const yearly = interval === "year" ? cents * 10 : cents; // two months free on yearly, like the plans
   const lookup = `deleteme_addon_${featureKey}_${interval}_${yearly}`;
   return priceFor(lookup, async () => ({
-    product: await product(`deleteme_addon_${featureKey}`, `DeleteMe add-on: ${featureName}`),
+    product: await product(`deleteme_addon_${featureKey}`, `BEraced add-on: ${featureName}`),
     currency: "usd",
     unit_amount: yearly,
     recurring: { interval },

@@ -76,7 +76,7 @@ export default function Settings() {
       if (on) {
         const r = await enablePush(profile!.id);
         if (r === "denied") return toast.error("Your browser blocked notifications. Allow them for this site in the browser's settings, then try again.");
-        if (r === "unsupported") return toast.error("This browser can't show DeleteMe notifications.");
+        if (r === "unsupported") return toast.error("This browser can't show BEraced notifications.");
         setPushHere(true);
         if (!profile!.notify_push) await update({ notify_push: true }, "Desktop notifications on for this device");
         else toast.success("Desktop notifications on for this device");
@@ -109,7 +109,7 @@ export default function Settings() {
     try {
       await fn("vault", { action: "delete_my_data", confirm: deleteText });
       await signOut();
-      toast.success("Your DeleteMe account and everything in it has been deleted.");
+      toast.success("Your BEraced account and everything in it has been deleted.");
       nav("/");
     } catch (e) { toast.error((e as Error).message); }
   }
@@ -151,11 +151,11 @@ export default function Settings() {
           update({ full_name: f.full_name.trim() || null, country: f.country || null, region: f.country === "US" ? f.region || null : null, timezone: f.timezone,
             ...(moved ? { location_notices_seen_at: null } : {}) }, moved ? "Saved. Read the notes for your new location." : "Saved");
         }}>Save</Button>
-        <p className="text-xs text-muted-foreground">Your location decides which privacy law DeleteMe quotes in deletion letters and how long companies have to answer.</p>
+        <p className="text-xs text-muted-foreground">Your location decides which privacy law BEraced quotes in deletion letters and how long companies have to answer.</p>
       </Section>
 
-      <Section title="Notifications" help="DeleteMe tells you when a password leaks, a run needs you, or a request deadline passes.">
-        <Row label="Desktop notifications" help={pushSupported() ? "Pop-ups from this browser, even when DeleteMe isn't open. Turn on for each computer or phone you use." : "This browser or site isn't set up for desktop notifications."}>
+      <Section title="Notifications" help="BEraced tells you when a password leaks, a run needs you, or a request deadline passes.">
+        <Row label="Desktop notifications" help={pushSupported() ? "Pop-ups from this browser, even when BEraced isn't open. Turn on for each computer or phone you use." : "This browser or site isn't set up for desktop notifications."}>
           <Switch checked={pushHere && profile.notify_push} disabled={!pushSupported()} onCheckedChange={togglePush} aria-label="Desktop notifications" />
         </Row>
         {pushHere && profile.notify_push && (
@@ -166,7 +166,7 @@ export default function Settings() {
         )}
         {testSent && <PushTestHelp onClose={() => setTestSent(false)} />}
         {pushSupported() && typeof Notification !== "undefined" && Notification.permission === "denied" && (
-          <p className="text-xs text-amber-700">Your browser is blocking notifications from DeleteMe. To allow them, click the lock or settings icon next to the web address, set Notifications to Allow, reload the page, then turn the switch on.</p>
+          <p className="text-xs text-amber-700">Your browser is blocking notifications from BEraced. To allow them, click the lock or settings icon next to the web address, set Notifications to Allow, reload the page, then turn the switch on.</p>
         )}
         <Row label="Email" help={`To ${profile.email}.`}>
           <Switch checked={profile.notify_email} onCheckedChange={(v) => update({ notify_email: v })} aria-label="Email notifications" />
@@ -182,7 +182,7 @@ export default function Settings() {
             </div>
             <label className="flex items-start gap-2 text-xs text-muted-foreground">
               <Checkbox checked={smsConsent} onCheckedChange={(v) => setSmsConsent(v === true)} className="mt-0.5" />
-              <span>I agree to receive urgent security text messages from DeleteMe at this number. Up to a few messages a month. Reply STOP to opt out, HELP for help. Consent isn't required to use DeleteMe.</span>
+              <span>I agree to receive urgent security text messages from BEraced at this number. Up to a few messages a month. Reply STOP to opt out, HELP for help. Consent isn't required to use BEraced.</span>
             </label>
           </div>
         ) : (
@@ -193,23 +193,23 @@ export default function Settings() {
       <Section title="Data breach alerts" help="Find out when a company you use gets hacked and your email address is in the stolen data.">
         <div className="space-y-3 text-sm">
           <p>
-            Hackers regularly steal customer lists from shops, apps and websites. When your email address turns up in one, DeleteMe tells you
+            Hackers regularly steal customer lists from shops, apps and websites. When your email address turns up in one, BEraced tells you
             <span className="font-medium"> which company, when it happened and what was taken</span> (passwords, phone numbers, home addresses and so on), and marks the matching account in your list.
             You can then change that password and watch out for scam emails and calls that use your details.
           </p>
           <ul className="list-disc space-y-1 pl-5 text-muted-foreground">
-            <li>Checks every email address in your DeleteMe account, including your Google accounts, on each security scan.</li>
+            <li>Checks every email address in your BEraced account, including your Google accounts, on each security scan.</li>
             <li>Uses Have I Been Pwned, the best-known independent database of data breaches, with billions of leaked records. (&quot;Pwned&quot; is internet slang for &quot;hacked&quot;.)</li>
             <li>
               <span className="font-medium text-foreground">Cost: $4.39 a month, billed yearly ($52.68), paid straight to Have I Been Pwned.</span>{" "}
-              They charge for automatic checks, so you get your own key from them. DeleteMe adds nothing on top.
+              They charge for automatic checks, so you get your own key from them. BEraced adds nothing on top.
             </li>
-            <li>Already free without this: DeleteMe checks whether any of your saved passwords has leaked.</li>
+            <li>Already free without this: BEraced checks whether any of your saved passwords has leaked.</li>
           </ul>
         </div>
         <Row label={profile.hibp_enabled ? "On" : "Off"} help={profile.hibp_enabled ? "Your key is stored encrypted and is only used for your own checks." : undefined}>
           {profile.hibp_enabled && (
-            <Confirm trigger={<Button size="sm" variant="outline">Turn off and remove key</Button>} title="Turn off data breach alerts?" body="DeleteMe stops checking your email addresses and removes your key. Breaches already found stay on your accounts. Cancel your Have I Been Pwned subscription on their site if you no longer need it." confirm="Turn off" onConfirm={() => saveHibp(null)} />
+            <Confirm trigger={<Button size="sm" variant="outline">Turn off and remove key</Button>} title="Turn off data breach alerts?" body="BEraced stops checking your email addresses and removes your key. Breaches already found stay on your accounts. Cancel your Have I Been Pwned subscription on their site if you no longer need it." confirm="Turn off" onConfirm={() => saveHibp(null)} />
           )}
         </Row>
         <RequireTwoStep what="save your Have I Been Pwned key">
@@ -230,17 +230,17 @@ export default function Settings() {
         </RequireTwoStep>
       </Section>
 
-      <Section title="Two-step sign-in" help="After your password, DeleteMe asks for a 6-digit code from a free authenticator app on your phone, so a stolen password alone can't get in. Needed to save or show passwords and to approve deletions. No text messages; works without a signal.">
+      <Section title="Two-step sign-in" help="After your password, BEraced asks for a 6-digit code from a free authenticator app on your phone, so a stolen password alone can't get in. Needed to save or show passwords and to approve deletions. No text messages; works without a signal.">
         <Row label={mfa === "aal2" || mfa === "enrolled_aal1" ? "On" : "Off"}>
           <Button size="sm" variant={mfa === "none" ? "default" : "outline"} asChild><Link to="/two-step">{mfa === "none" ? "Turn on (step-by-step guide)" : "Manage or set up on a new phone"}</Link></Button>
         </Row>
       </Section>
 
-      <Section title="Delete my DeleteMe account" help="Deletes your saved passwords, accounts list, requests, schedules and history, and cancels any paid plan straight away. This can't be undone. It doesn't delete any account on other sites.">
+      <Section title="Delete my BEraced account" help="Deletes your saved passwords, accounts list, requests, schedules and history, and cancels any paid plan straight away. This can't be undone. It doesn't delete any account on other sites.">
         <div className="flex flex-wrap items-end gap-2">
           <div><Label>Type DELETE to confirm</Label><Input value={deleteText} onChange={(e) => setDeleteText(e.target.value)} className="w-48" /></div>
           <Confirm trigger={<Button variant="destructive" disabled={deleteText !== "DELETE"}>Delete everything</Button>} destructive
-            title="Delete your DeleteMe account for good?" body="Everything is erased now, and your subscription is cancelled with no refund for the rest of the period." confirm="Delete everything" onConfirm={deleteAll} />
+            title="Delete your BEraced account for good?" body="Everything is erased now, and your subscription is cancelled with no refund for the rest of the period." confirm="Delete everything" onConfirm={deleteAll} />
         </div>
       </Section>
     </div>

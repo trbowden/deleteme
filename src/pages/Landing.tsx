@@ -12,12 +12,12 @@ export default function Landing() {
   return (
     <div className="min-h-screen bg-background">
       <header className="mx-auto flex max-w-6xl items-center justify-between p-4">
-        <span className="text-lg font-semibold text-primary">DeleteMe</span>
+        <span className="text-lg font-semibold text-primary">BEraced</span>
         <div className="flex gap-2"><Button variant="ghost" asChild><Link to="/signin">Sign in</Link></Button><Button asChild><Link to="/signup">Start free</Link></Button></div>
       </header>
       <section className="mx-auto max-w-4xl px-4 py-16 text-center">
         <h1 className="text-4xl font-semibold tracking-tight md:text-5xl">Find every account Google says is at risk. Then fix it or delete it.</h1>
-        <p className="mx-auto mt-4 max-w-2xl text-lg text-muted-foreground">Import your Google Password Manager list, see which passwords leaked or are reused, and let DeleteMe remove your data or close the accounts you don't need, one confirmed site at a time.</p>
+        <p className="mx-auto mt-4 max-w-2xl text-lg text-muted-foreground">Import your Google Password Manager list, see which passwords leaked or are reused, and let BEraced remove your data or close the accounts you don't need, one confirmed site at a time.</p>
         <div className="mt-8 flex justify-center gap-3"><Button size="lg" asChild><Link to="/signup">Create a free account</Link></Button><Button size="lg" variant="outline" asChild><a href="#pricing">See plans</a></Button></div>
       </section>
       <section className="mx-auto grid max-w-6xl gap-4 px-4 md:grid-cols-4">

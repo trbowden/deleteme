@@ -1,4 +1,4 @@
-// Caller checks for DeleteMe edge functions.
+// Caller checks for BEraced edge functions.
 //
 // The publishable key alone passes the gateway, so every function decides who may call
 // it from the signed-in user's token:
@@ -12,7 +12,7 @@
 import { createClient, type SupabaseClient, type User } from "npm:@supabase/supabase-js@2";
 
 const allowedOrigins = () =>
-  (Deno.env.get("APP_ORIGIN") ?? "https://deleteme.marketplatformpro.com").split(",").map((s) => s.trim());
+  (Deno.env.get("APP_ORIGIN") ?? "https://beraced.com").split(",").map((s) => s.trim());
 
 export function corsFor(req: Request): Record<string, string> {
   const origin = req.headers.get("Origin") ?? "";

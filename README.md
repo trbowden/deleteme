@@ -1,9 +1,9 @@
-# DeleteMe
+# BEraced
 
-Clean up your online accounts. DeleteMe reads the password list you export from Google Password
+Clean up your online accounts. BEraced reads the password list you export from Google Password
 Manager, checks every password for leaks and reuse, and helps you secure, strip or delete each
 account: automatically for sites with a tested recipe that you approved, with guided steps for the
-rest, or with a legal deletion letter. Runs at **deleteme.marketplatformpro.com**.
+rest, or with a legal deletion letter. Runs at **beraced.com**.
 
 ## Stack
 
@@ -57,8 +57,8 @@ Do these in order. Nothing secret goes in the repository or in chat.
 ### 1. Supabase project
 1. Create the project `deleteme` (Free plan is fine to start). Note its project ref.
 2. Authentication > URL Configuration:
-   - Site URL: `https://deleteme.marketplatformpro.com`
-   - Redirect URLs: `https://deleteme.marketplatformpro.com/**` and `http://localhost:8080/**`
+   - Site URL: `https://beraced.com`
+   - Redirect URLs: `https://beraced.com/**`, `https://www.beraced.com/**`, `https://deleteme.marketplatformpro.com/**` and `http://localhost:8080/**`
 3. Authentication > Providers > Email: confirm email **on**.
    - Authentication > SMTP: use Resend's SMTP so confirmation emails come from your domain.
 4. Authentication > Multi-Factor: TOTP **on**.
@@ -88,11 +88,11 @@ Do these in order. Nothing secret goes in the repository or in chat.
 | Secret | What |
 |---|---|
 | `VAULT_MASTER_KEY` | 64 hex characters (`openssl rand -hex 32`). **Back it up offline: losing it makes every saved password unreadable.** |
-| `APP_ORIGIN` | `https://deleteme.marketplatformpro.com` |
+| `APP_ORIGIN` | `https://beraced.com,https://www.beraced.com,https://deleteme.marketplatformpro.com` (first = links in emails; all = allowed callers) |
 | `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET` | Stripe (test mode first) |
-| `RESEND_API_KEY`, `NOTIFY_FROM` | e.g. `DeleteMe <deleteme@marketplatformpro.com>` |
+| `RESEND_API_KEY`, `NOTIFY_FROM` | e.g. `BEraced <notify@beraced.com>` |
 | `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, `VAPID_SUBJECT` | `npx web-push generate-vapid-keys`; subject `mailto:` an address you read |
-| `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN`, `TWILIO_FROM` | Optional. Texts need DeleteMe's own A2P 10DLC campaign; MPP's campaign doesn't cover it |
+| `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN`, `TWILIO_FROM` | Optional. Texts need BEraced's own A2P 10DLC campaign; MPP's campaign doesn't cover it |
 | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `OAUTH_STATE_SECRET` | Gmail connect (step 6); state secret = `openssl rand -hex 32` |
 | `RUNNER_URL`, `RUNNER_SECRET` | Runner Worker URL, and a shared secret (`openssl rand -hex 32`) |
 
@@ -108,7 +108,8 @@ Do these in order. Nothing secret goes in the repository or in chat.
 
 ### 5. Cloudflare
 - The site deploys as Worker `deleteme`.
-  - Its custom domain `deleteme.marketplatformpro.com` is created by `wrangler deploy` (the zone is already on Cloudflare).
+  - Its custom domains `beraced.com`, `www.beraced.com` and the old `deleteme.marketplatformpro.com` are created by `wrangler deploy` (both zones are on Cloudflare).
+- Internal names stay `deleteme` (repository, Workers, Supabase project, cron jobs, Stripe lookup keys) so nothing needs recreating.
 - The runner deploys as Worker `deleteme-runner`. Set its secrets once:
   - `RUNNER_SECRET`: the same value as the function secret.
   - `SUPABASE_FN_URL`: `https://<ref>.supabase.co/functions/v1`.

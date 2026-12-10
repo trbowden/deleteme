@@ -66,7 +66,7 @@ serve(async (req, body) => {
       const { data: appr } = item.approval_id ? await admin.from("approvals").select("unattended").eq("id", item.approval_id).maybeSingle() : { data: null };
       if (item.status === "queued") {
         await admin.from("run_items").update({ status: "running", started_at: new Date().toISOString() }).eq("id", id);
-        await logEvent(admin, item.user_id, acc.id, "vault_read", `DeleteMe used your saved password to sign in to ${acc.site_name}`, { run_item_id: id });
+        await logEvent(admin, item.user_id, acc.id, "vault_read", `BEraced used your saved password to sign in to ${acc.site_name}`, { run_item_id: id });
       }
       return {
         action: item.action,
@@ -90,12 +90,12 @@ serve(async (req, body) => {
       await admin.from("run_items").update(patch).eq("id", id);
       if (patch.status === "needs_you" || patch.status === "waiting_final_ok") {
         const why = patch.status === "waiting_final_ok"
-          ? `DeleteMe is at ${acc.site_name}'s final delete button and waiting for your OK.`
+          ? `BEraced is at ${acc.site_name}'s final delete button and waiting for your OK.`
           : patch.needs_you_reason === "mfa" ? `${acc.site_name} is asking for a sign-in code. Open the live view and enter it.`
           : patch.needs_you_reason === "captcha" ? `${acc.site_name} is showing a CAPTCHA. Open the live view and solve it.`
           : `${acc.site_name} needs you to continue.`;
         await admin.from("accounts").update({ status: "needs_you", status_reason: why }).eq("id", acc.id);
-        await notify(admin, item.user_id, { kind: "needs_you", title: `${acc.site_name} needs you now`, body: `${why} DeleteMe waits 30 minutes.`, link: `/accounts/${acc.id}`, urgent: true });
+        await notify(admin, item.user_id, { kind: "needs_you", title: `${acc.site_name} needs you now`, body: `${why} BEraced waits 30 minutes.`, link: `/accounts/${acc.id}`, urgent: true });
       } else if (patch.status === "running") {
         await admin.from("accounts").update({ status: "in_progress", status_reason: null }).eq("id", acc.id);
       }
@@ -146,7 +146,7 @@ serve(async (req, body) => {
       await notify(admin, item.user_id, {
         kind: "run_report",
         title: outcome === "failed" ? `${acc.site_name}: automated run didn't finish` : `${acc.site_name}: done`,
-        body: outcome === "failed" ? `${error ?? "Something went wrong"}. Guided steps are ready on the account's page.` : `DeleteMe finished: ${w} ${acc.site_name}.`,
+        body: outcome === "failed" ? `${error ?? "Something went wrong"}. Guided steps are ready on the account's page.` : `BEraced finished: ${w} ${acc.site_name}.`,
         link: `/accounts/${acc.id}`,
       });
       return { ok: true };
@@ -176,7 +176,7 @@ serve(async (req, body) => {
         const { data: ok } = await admin.rpc("has_feature", { p_user: user.id, p_feature: "unattended_deletions" });
         if (!ok) throw new HttpError(403, "Pre-approved deletions are part of the Pro plan");
       }
-      if (!recipe?.last_success_at) throw new HttpError(400, "DeleteMe's steps for this site haven't completed a watched run yet, so this one must be watched");
+      if (!recipe?.last_success_at) throw new HttpError(400, "BEraced's steps for this site haven't completed a watched run yet, so this one must be watched");
     }
     await admin.from("approvals").update({ revoked_at: new Date().toISOString() }).eq("user_id", user.id).eq("account_id", accountId).eq("action", act).is("used_at", null).is("revoked_at", null);
     const { data: ap, error } = await admin.from("approvals").insert({

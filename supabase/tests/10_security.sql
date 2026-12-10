@@ -159,3 +159,12 @@ do $$ begin
     raise exception 'hibp_breaches feature name not updated';
   end if;
 end $$;
+
+-- Rename: no product text says DeleteMe any more
+do $$ begin
+  if exists (select 1 from public.features where name ~ '(?<!Just)DeleteMe' or description ~ '(?<!Just)DeleteMe')
+     or exists (select 1 from public.location_notices where title ~ '(?<!Just)DeleteMe' or body ~ '(?<!Just)DeleteMe')
+     or exists (select 1 from public.plans where description ~ '(?<!Just)DeleteMe') then
+    raise exception 'DeleteMe still appears in product text';
+  end if;
+end $$;

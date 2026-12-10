@@ -38,7 +38,7 @@ function Gate({ children }: { children: ReactNode }) {
 function NotConfigured() {
   return (
     <div className="mx-auto max-w-lg p-10">
-      <h1 className="text-xl font-semibold">DeleteMe isn't connected to its database yet</h1>
+      <h1 className="text-xl font-semibold">BEraced isn't connected to its database yet</h1>
       <p className="mt-2 text-muted-foreground">Set VITE_SUPABASE_URL and VITE_SUPABASE_PUBLISHABLE_KEY and rebuild.</p>
     </div>
   );

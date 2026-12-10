@@ -35,7 +35,7 @@ export default function Activity() {
 
   return (
     <div>
-      <PageHeader title="Activity" subtitle="Everything DeleteMe did and every time a password was shown. Nothing here can be edited or removed." />
+      <PageHeader title="Activity" subtitle="Everything BEraced did and every time a password was shown. Nothing here can be edited or removed." />
       <Tabs defaultValue="runs">
         <TabsList><TabsTrigger value="runs">Scheduled and manual runs</TabsTrigger><TabsTrigger value="log">Full log</TabsTrigger></TabsList>
         <TabsContent value="runs">
