@@ -8,6 +8,7 @@ import { runJob, type JobType } from "../_shared/jobs.ts";
 import { checkPasswords } from "../_shared/checks.ts";
 import { refreshDirectory } from "../_shared/directory.ts";
 import { logEvent } from "../_shared/events.ts";
+import { checkAccountSite } from "../_shared/sites-gone.ts";
 import type { SupabaseClient } from "npm:@supabase/supabase-js@2";
 
 const TICK_BUDGET_MS = 120_000;
@@ -55,7 +56,24 @@ async function tick(admin: SupabaseClient) {
     await checkPasswords(admin, u, Math.min(left - 5000, 30_000));
   }
   const stuck = await failStuckRuns(admin);
-  return { ran: ran.length, password_users: users.length, stuck };
+  const sites = await siteChecks(admin, t0);
+  return { ran: ran.length, password_users: users.length, stuck, sites };
+}
+
+// Site checks the user asked for ("Check which sites still exist"), and daily re-checks of sites
+// that didn't answer last time, in small parallel batches within the tick's time budget.
+async function siteChecks(admin: SupabaseClient, t0: number): Promise<number> {
+  const cols = "id, user_id, site_name, domain, url, status, site_down_since";
+  const { data: due } = await admin.from("accounts").select(cols).eq("site_check_due", true).order("updated_at").limit(60);
+  const { data: recheck } = await admin.from("accounts").select(cols).not("site_down_since", "is", null)
+    .not("status", "in", "(done,deactivated,ignored,site_gone)").lt("site_checked_at", new Date(Date.now() - 20 * 3600000).toISOString()).limit(20);
+  const list = [...(due ?? []), ...(recheck ?? [])];
+  let n = 0;
+  for (let i = 0; i < list.length; i += 6) {
+    if (Date.now() - t0 > TICK_BUDGET_MS - 30_000) break;
+    await Promise.all(list.slice(i, i + 6).map((a) => checkAccountSite(admin, a).then(() => n++).catch((e) => console.error("site check", a.domain, e))));
+  }
+  return n;
 }
 
 // A run the robot never picked up, or that stopped without reporting, would otherwise show

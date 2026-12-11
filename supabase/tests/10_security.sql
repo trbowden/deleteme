@@ -194,3 +194,21 @@ do $$ begin
   end;
 end $$;
 select set_config('request.jwt.claim.sub', '', false), set_config('request.jwt.claim.role', '', false);
+
+-- Dead sites: the new status is allowed and the app's view shows the site check
+do $$
+declare aid uuid;
+begin
+  insert into public.accounts (user_id, site_name, domain, username)
+    values ('00000000-0000-0000-0000-00000000000a', 'Gone Site', 'gone-site.example', 'sitegone-test') returning id into aid;
+  update public.accounts set status = 'site_gone', site_check = '{"verdict":"gone"}' where id = aid;
+  if (select site_check->>'verdict' from public.my_accounts where id = aid) is distinct from 'gone' then
+    raise exception 'my_accounts misses site_check';
+  end if;
+  begin
+    update public.accounts set status = 'vanished' where id = aid;
+    raise exception 'bad status accepted';
+  exception when check_violation then null;
+  end;
+  delete from public.accounts where id = aid;
+end $$;

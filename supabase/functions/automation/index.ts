@@ -25,6 +25,8 @@ import { credentialPurpose, decryptFor, encryptFor, fingerprint, userKeys } from
 import { logEvent } from "../_shared/events.ts";
 import { notify } from "../_shared/notify.ts";
 import { strength } from "../_shared/strength.ts";
+import { isNetworkError } from "../_shared/sitecheck.ts";
+import { checkAccountSite, forgetGoneSite } from "../_shared/sites-gone.ts";
 
 const ACTIONS: AutoAction[] = ["remove_data", "export_data", "change_password", "delete_account"];
 
@@ -206,6 +208,15 @@ serve(async (req, body) => {
         body: outcome === "failed" ? `${error ?? "Something went wrong"}. Guided steps are ready on the account's page.` : `BEraced finished: ${w} ${acc.site_name}.`,
         link: `/accounts/${acc.id}`,
       });
+      if (outcome === "failed" && isNetworkError(error ?? "")) {
+        // the robot couldn't reach the site: check from here (a second network) whether it still exists
+        try {
+          const { data: a } = await admin.from("accounts").select("id, user_id, site_name, domain, url, status, site_down_since").eq("id", acc.id).single();
+          if (a) await checkAccountSite(admin, a);
+        } catch (e) {
+          console.error("site check", e);
+        }
+      }
       return { ok: true };
     }
     throw new HttpError(400, "Unknown runner action");
@@ -243,6 +254,31 @@ serve(async (req, body) => {
     if (error) throw error;
     await logEvent(admin, user.id, accountId, "approved", `You approved: ${ACTION_WORDS[act]} ${acc.site_name}${unattended ? " (may run without you, until " + new Date(ap.expires_at).toDateString() + ")" : ""}`);
     return ap;
+  }
+
+  if (action === "site_check") {
+    // is this account's site still there? (a few page loads from BEraced's servers)
+    const accountId = uuid(body.account_id, "account");
+    const { data: a } = await caller.db.from("accounts").select("id, user_id, site_name, domain, url, status, site_down_since").eq("id", accountId).maybeSingle();
+    if (!a) throw new HttpError(404, "Account not found");
+    return await checkAccountSite(admin, a);
+  }
+
+  if (action === "site_check_all") {
+    // queue every open account; the 5-minute tick checks them in batches
+    const { data, error } = await admin.from("accounts").update({ site_check_due: true }).eq("user_id", user.id)
+      .not("status", "in", "(done,deactivated,ignored,site_gone)").select("id");
+    if (error) throw error;
+    return { queued: data?.length ?? 0 };
+  }
+
+  if (action === "site_forget") {
+    // the user confirmed: the site is gone, so forget the account's saved password and close it
+    const accountId = uuid(body.account_id, "account");
+    const { data: a } = await caller.db.from("accounts").select("id").eq("id", accountId).maybeSingle();
+    if (!a) throw new HttpError(404, "Account not found");
+    await forgetGoneSite(admin, user.id, accountId);
+    return { ok: true };
   }
 
   if (action === "capabilities") {

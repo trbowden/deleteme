@@ -1,7 +1,7 @@
 import { useMemo, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { toast } from "sonner";
-import { Bot, Search } from "lucide-react";
+import { Bot, Globe, Search } from "lucide-react";
 import { PageHeader } from "@/components/AppLayout";
 import { IssueBadges, StatusPill } from "@/components/Badges";
 import { Button } from "@/components/ui/button";
@@ -9,6 +9,7 @@ import { Input } from "@/components/ui/input";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { supabase, useRows, useSave } from "@/hooks/useDb";
+import { fn } from "@/integrations/supabase/client";
 import { ACTIONS, DIFFICULTY, STATUS } from "@/lib/labels";
 import { maskUsername } from "@shared/sites.ts";
 
@@ -47,6 +48,10 @@ export default function Inventory() {
     }).sort((a, b) => (a.status === "needs_you" ? -1 : 0) - (b.status === "needs_you" ? -1 : 0) || risk(b) - risk(a) || a.site_name.localeCompare(b.site_name));
   }, [rows.data, q, params]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  const checkSites = useSave(async () => {
+    const r = await fn<{ queued: number }>("automation", { action: "site_check_all" });
+    toast.success(`Checking ${r.queued} sites in the background. Sites that no longer exist will show "Not possible" with "Site gone", and you'll get a notice for each.`);
+  }, ["accounts"]);
   const bulk = useSave(async (patch: Record<string, unknown>) => {
     const ids = [...selected];
     for (let i = 0; i < ids.length; i += 200) {
@@ -62,7 +67,8 @@ export default function Inventory() {
 
   return (
     <div>
-      <PageHeader title="Accounts" subtitle="Every login from your Google accounts, riskiest first. Choose what should happen to each one; nothing is deleted until you confirm that site." />
+      <PageHeader title="Accounts" subtitle="Every login from your Google accounts, riskiest first. Choose what should happen to each one; nothing is deleted until you confirm that site."
+        actions={<Button variant="outline" disabled={checkSites.isPending} onClick={() => checkSites.mutate(undefined)}><Globe className="mr-1 h-4 w-4" /> Find sites that no longer exist</Button>} />
       <div className="mb-3 flex flex-wrap gap-2">
         <div className="relative"><Search className="absolute left-2 top-2.5 h-4 w-4 text-muted-foreground" /><Input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search site or username" className="w-56 pl-8" /></div>
         <Filter label="Google account" value={f("ga")} onChange={(v) => setF("ga", v)} options={(gas.data ?? []).map((g) => [g.id, g.label])} />
