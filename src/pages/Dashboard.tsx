@@ -24,7 +24,7 @@ export default function Dashboard() {
   const ent = useEntitlements();
   const scan = useSave(() => fn("jobs", { mode: "run_job", job_type: "security_scan" }), ["google_accounts", "accounts"]);
   const list = accs.data ?? [];
-  const live = list.filter((a) => !["done", "deactivated", "ignored"].includes(a.status));
+  const live = list.filter((a) => !["done", "deactivated", "ignored", "site_gone"].includes(a.status));
   const needs = list.filter((a) => a.status === "needs_you");
 
   if (gas.data && !gas.data.length) {

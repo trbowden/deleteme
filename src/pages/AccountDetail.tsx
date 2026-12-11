@@ -3,7 +3,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { Link, useParams } from "react-router-dom";
 import { toast } from "sonner";
 import { format } from "date-fns";
-import { AlertTriangle, Bot, Eye, ExternalLink, FileText, Hand, MonitorPlay, Play, Sparkles, Square } from "lucide-react";
+import { AlertTriangle, Bot, Globe, Eye, ExternalLink, FileText, Hand, MonitorPlay, Play, Sparkles, Square } from "lucide-react";
 import { PageHeader } from "@/components/AppLayout";
 import { IssueBadges, StatusPill } from "@/components/Badges";
 import { RequireTwoStep } from "@/components/RequireTwoStep";
@@ -25,7 +25,9 @@ import type { InvRow } from "@/pages/Inventory";
 interface Detail extends InvRow {
   notes: string | null; unattended_ok: boolean; delete_url: string | null; privacy_url: string | null; privacy_email: string | null;
   directory_notes: string | null; grace_period_days: number | null; deactivates_only: boolean; compromised_count: number;
+  site_check: SiteCheck | null; site_checked_at: string | null; site_check_due: boolean;
 }
+interface SiteCheck { at: string; dns: string; web: { url: string; ok: boolean; status?: number; error?: string }[]; archive_last: string | null; verdict: "up" | "down" | "gone"; reason: string }
 interface RunItem { id: string; action: string; tier: string; mode: string; status: string; current_step: string | null; needs_you_reason: string | null; live_view_url: string | null; error: string | null; queued_at: string }
 interface Approval { id: string; action: string; unattended: boolean; approved_at: string; expires_at: string; used_at: string | null; revoked_at: string | null }
 interface Ev { id: number; kind: string; message: string; created_at: string }
@@ -71,6 +73,12 @@ export default function AccountDetail() {
   }, ["run_items", "accounts", "events", "needs-count"]);
   const runAction = useSave((v: { action: string; run_item_id: string }) => fn("automation", v), ["run_items", "accounts", "events", "needs-count"]);
   const resolve = useSave((outcome: string) => fn("automation", { action: "resolve", account_id: id, outcome }), ["accounts", "events", "run_items", "needs-count"], "Saved");
+  const siteCheck = useSave(async () => {
+    const c = await fn<SiteCheck>("automation", { action: "site_check", account_id: id });
+    toast.message(c.verdict === "up" ? "The site is still there." : c.reason);
+  }, ["accounts", "events"]);
+  const [forgetOpen, setForgetOpen] = useState(false);
+  const forget = useSave(() => fn("automation", { action: "site_forget", account_id: id }), ["accounts", "events", "needs-count"], "Removed. BEraced no longer keeps this password.");
   const revoke = useSave((approval_id: string) => fn("automation", { action: "revoke", approval_id }), ["approvals"], "Approval withdrawn");
 
   if (!a.data) return <p className="text-muted-foreground">Loading…</p>;
@@ -106,6 +114,21 @@ export default function AccountDetail() {
               ) : <span className="text-xs text-muted-foreground">Turn on two-step sign-in to view or change the saved password.</span>}
             </div>
           </section>
+
+          <SiteSection acc={acc} checking={siteCheck.isPending} onCheck={() => siteCheck.mutate(undefined)} onForget={() => setForgetOpen(true)} />
+          <Dialog open={forgetOpen} onOpenChange={setForgetOpen}>
+            <DialogContent>
+              <DialogHeader>
+                <DialogTitle>Remove {acc.site_name}?</DialogTitle>
+                <DialogDescription>BEraced deletes its saved password for this account and marks it "Site gone". This can't be undone, but the site no longer exists, so there's nothing left to sign in to.</DialogDescription>
+              </DialogHeader>
+              <p className="text-sm">Then delete it from your own password manager too, so it stops showing up: open <a className="underline" href="https://passwords.google.com" target="_blank" rel="noreferrer">Google Password Manager</a>, search for <strong>{acc.domain}</strong>, and choose Delete.</p>
+              <DialogFooter>
+                <Button variant="outline" onClick={() => setForgetOpen(false)}>Cancel</Button>
+                <Button variant="destructive" disabled={forget.isPending} onClick={() => forget.mutate(undefined, { onSuccess: () => setForgetOpen(false) })}>Remove from BEraced</Button>
+              </DialogFooter>
+            </DialogContent>
+          </Dialog>
 
           <section className="rounded-lg border bg-card p-4">
             <h2 className="font-medium">What should happen to this account?</h2>
@@ -336,5 +359,41 @@ function LetterDialog({ open, onOpenChange, accountId, gas }: { open: boolean; o
         </DialogFooter>
       </DialogContent>
     </Dialog>
+  );
+}
+
+/** Does the site still exist? Result of BEraced's last check, with the evidence behind it. */
+function SiteSection({ acc, checking, onCheck, onForget }: { acc: Detail; checking: boolean; onCheck: () => void; onForget: () => void }) {
+  const c = acc.site_check;
+  if (acc.status === "site_gone") {
+    return (
+      <section className="rounded-lg border bg-card p-4">
+        <h2 className="flex items-center gap-2 font-medium"><Globe className="h-4 w-4" /> Site gone</h2>
+        <p className="mt-1 text-sm text-muted-foreground">{c?.reason} BEraced deleted its saved password. If it still shows in <a className="underline" href="https://passwords.google.com" target="_blank" rel="noreferrer">Google Password Manager</a>, search for {acc.domain} and delete it there.</p>
+      </section>
+    );
+  }
+  const tone = c?.verdict === "gone" ? "border-red-200 bg-red-50" : c?.verdict === "down" ? "border-amber-200 bg-amber-50" : "bg-card";
+  return (
+    <section className={cn("rounded-lg border p-4", tone)}>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h2 className="flex items-center gap-2 font-medium"><Globe className="h-4 w-4" /> {c?.verdict === "gone" ? "This site no longer exists" : c?.verdict === "down" ? "This site isn't answering" : "Is the site still there?"}</h2>
+        <Button size="sm" variant="outline" disabled={checking || acc.site_check_due} onClick={onCheck}>{checking ? "Checking…" : acc.site_check_due ? "Check queued…" : c ? "Check again" : "Check now"}</Button>
+      </div>
+      {c ? (
+        <>
+          <p className="mt-1 text-sm">{c.reason}</p>
+          <details className="mt-1 text-xs text-muted-foreground">
+            <summary className="cursor-pointer">How BEraced checked ({format(new Date(c.at), "PPp")})</summary>
+            <ul className="mt-1 space-y-0.5">
+              <li>Address lookup (DNS): {c.dns === "ok" ? "found" : c.dns === "none" ? "no longer exists" : "couldn't tell"}</li>
+              {c.web.map((w) => <li key={w.url}>{w.url}: {w.status ? `answered ${w.status}` : `no answer (${w.error ?? "error"})`}</li>)}
+              <li>Internet Archive's last copy: {c.archive_last ?? "none"}{c.archive_last && <> (<a className="underline" href={`https://web.archive.org/web/*/${acc.domain}`} target="_blank" rel="noreferrer">see it</a>)</>}</li>
+            </ul>
+          </details>
+          {c.verdict === "gone" && <Button className="mt-3" size="sm" variant="destructive" onClick={onForget}>Remove this account and its saved password</Button>}
+        </>
+      ) : <p className="mt-1 text-sm text-muted-foreground">BEraced can check whether {acc.site_name} still exists. Accounts on sites that have closed can simply be removed from your list.</p>}
+    </section>
   );
 }

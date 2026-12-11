@@ -14,7 +14,7 @@ export interface ScoreResult {
 }
 
 export function securityScore(i: ScoreInput, now = new Date()): ScoreResult {
-  const live = i.items.filter((x) => !["done", "deactivated", "ignored"].includes(x.status));
+  const live = i.items.filter((x) => !["done", "deactivated", "ignored", "site_gone"].includes(x.status));
   const n = Math.max(1, live.length);
   const penalties: ScoreResult["penalties"] = [];
   const add = (reason: string, points: number, fix: string) => points > 0 && penalties.push({ reason, points: Math.round(points), fix });
