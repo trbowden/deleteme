@@ -51,6 +51,33 @@ async function attach(env: Env, sessionId: string): Promise<{ browser: Browser; 
   return { browser, page };
 }
 
+/**
+ * A Live View link for the run's page (Browser Run's Cloudflare.getLiveView over CDP). "tab" mode
+ * shows and controls that one page, so the user can type a code or solve a CAPTCHA. The link is a
+ * credential and must be opened within an hour, so a fresh one is made at each hand-over.
+ */
+async function liveView(env: Env, sessionId: string): Promise<string | null> {
+  const { browser, page } = await attach(env, sessionId);
+  try {
+    const cdp = await page.createCDPSession();
+    // a Browser Run command, not in puppeteer's CDP types
+    const r = (await (cdp as unknown as { send(m: string, p: unknown): Promise<unknown> }).send("Cloudflare.getLiveView", { mode: "tab", expiresInMs: 3_600_000 })) as { devtoolsFrontendUrl?: string };
+    return r.devtoolsFrontendUrl ?? null;
+  } catch (e) {
+    console.error("live view", (e as Error).message);
+    return null;
+  } finally {
+    browser.disconnect();
+  }
+}
+
+/** runner_update with a fresh Live View link, for the moments the user needs to look. */
+async function tellWithView(env: Env, sessionId: string, body: Record<string, unknown>): Promise<boolean> {
+  const live = await liveView(env, sessionId);
+  await call(env, "runner_update", live ? { ...body, live_view_url: live } : body);
+  return true;
+}
+
 async function anyVisible(page: Page, selectors: string[] = []): Promise<boolean> {
   for (const s of selectors) {
     try {
@@ -129,7 +156,7 @@ export class SiteRun extends WorkflowEntrypoint<Env, Params> {
         continue;
       }
       if (a.kind === "ask_user") {
-        await step.do(`ask ${n}`, () => tell(env, "runner_update", { run_item_id: id, status: "needs_you", needs_you_reason: a.reason, current_step: a.message }));
+        await step.do(`ask ${n}`, () => tellWithView(env, sessionId, { run_item_id: id, status: "needs_you", needs_you_reason: a.reason, current_step: a.message }));
         const r = await waitForUser(`ask ${n}`, async () => (await call<{ status: string }>(env, "runner_poll", { run_item_id: id })).status === "running");
         if (r !== "ok") {
           await finish("failed", r === "stopped" ? "You stopped the run" : "Waited 30 minutes for you");
@@ -139,7 +166,7 @@ export class SiteRun extends WorkflowEntrypoint<Env, Params> {
         continue;
       }
       if (a.kind === "click" && a.needs_ok) {
-        await step.do(`final ${n} ask`, () => tell(env, "runner_update", { run_item_id: id, status: "waiting_final_ok", current_step: a.label }));
+        await step.do(`final ${n} ask`, () => tellWithView(env, sessionId, { run_item_id: id, status: "waiting_final_ok", current_step: a.label }));
         const r = await waitForUser(`final ${n}`, async () => (await call<{ status: string }>(env, "runner_poll", { run_item_id: id })).status === "running");
         if (r !== "ok") {
           await finish("failed", r === "stopped" ? "You stopped the run before the final step" : "No OK for the final step within 30 minutes");
@@ -184,10 +211,10 @@ export class SiteRun extends WorkflowEntrypoint<Env, Params> {
     const sessionId = await step.do("open browser", async () => {
       const browser = await puppeteer.launch(env.BROWSER, { keep_alive: KEEP_ALIVE_MS });
       const sid = browser.sessionId();
-      // Live View for this session: the user can watch and take over (MFA, CAPTCHA)
-      const live = `https://live.browser.run/ui/inspector?session=${encodeURIComponent(sid)}`;
-      await call(env, "runner_update", { run_item_id: id, status: "running", browser_session_id: sid, live_view_url: live, current_step: "Opened a private browser" });
+      if ((await browser.pages()).length === 0) await browser.newPage();
       browser.disconnect();
+      // Live View for this session: the user can watch and take over (MFA, CAPTCHA)
+      await tellWithView(env, sid, { run_item_id: id, status: "running", browser_session_id: sid, current_step: "Opened a private browser" });
       return sid;
     });
 
@@ -240,7 +267,7 @@ export class SiteRun extends WorkflowEntrypoint<Env, Params> {
             browser.disconnect();
           }
         });
-        await step.do(`pause ${i} tell user`, () => tell(env, "runner_update", { run_item_id: id, status: "needs_you", needs_you_reason: reason }));
+        await step.do(`pause ${i} tell user`, () => tellWithView(env, sessionId, { run_item_id: id, status: "needs_you", needs_you_reason: reason }));
         const r = await waitForUser(`pause ${i}`, async () => {
           const { browser, page } = await attach(env, sessionId);
           try {
@@ -258,7 +285,7 @@ export class SiteRun extends WorkflowEntrypoint<Env, Params> {
         await step.do(`pause ${i} resume`, () => tell(env, "runner_update", { run_item_id: id, status: "running", current_step: "Continuing" }));
       }
       if (typeof status === "object" && status && "ask_user" in status) {
-        await step.do(`ask ${i} tell user`, () => tell(env, "runner_update", { run_item_id: id, status: "needs_you", needs_you_reason: status.ask_user, current_step: label }));
+        await step.do(`ask ${i} tell user`, () => tellWithView(env, sessionId, { run_item_id: id, status: "needs_you", needs_you_reason: status.ask_user, current_step: label }));
         const r = await waitForUser(`ask ${i}`, async () => {
           const st = await call<{ status: string }>(env, "runner_poll", { run_item_id: id });
           return st.status === "running";
@@ -271,7 +298,7 @@ export class SiteRun extends WorkflowEntrypoint<Env, Params> {
         continue;
       }
       if (status === "final_ok" && !job.unattended_final_ok) {
-        await step.do(`final ${i} ask`, () => tell(env, "runner_update", { run_item_id: id, status: "waiting_final_ok", current_step: label }));
+        await step.do(`final ${i} ask`, () => tellWithView(env, sessionId, { run_item_id: id, status: "waiting_final_ok", current_step: label }));
         const r = await waitForUser(`final ${i}`, async () => {
           const st = await call<{ status: string }>(env, "runner_poll", { run_item_id: id });
           return st.status === "running";
