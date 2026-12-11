@@ -4,6 +4,7 @@ import { Link, useSearchParams } from "react-router-dom";
 import { toast } from "sonner";
 import { Bot, Globe, Search } from "lucide-react";
 import { PageHeader } from "@/components/AppLayout";
+import { RequireTwoStep } from "@/components/RequireTwoStep";
 import { IssueBadges, StatusPill } from "@/components/Badges";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -18,7 +19,7 @@ export interface InvRow {
   id: string; site_name: string; domain: string; url: string | null; username: string; compromised: boolean; compromised_count: number; reused_count: number;
   weak: boolean; breaches: string[]; has_password: boolean; last_used_at: string | null; chosen_action: string; status: string; status_reason: string | null;
   difficulty: string | null; google_account_ids: string[]; automated_actions: string[]; updated_at: string;
-  site_check: { verdict: string } | null; site_check_due: boolean;
+  site_check: { verdict: string } | null; site_check_due: boolean; sign_in_check_due: boolean;
 }
 
 const SITE_FILTER: [string, string][] = [["problem", "Any site problem"], ["gone", "No longer exists"], ["abandoned", "Looks abandoned"], ["moved", "Moved"], ["insecure", "Not secure"], ["down", "Not answering"]];
@@ -27,7 +28,7 @@ const risk = (a: InvRow) => (a.compromised ? 100 : 0) + (a.breaches?.length ? 40
 
 export default function Inventory() {
   const [params, setParams] = useSearchParams();
-  const rows = useRows<InvRow[]>(["accounts", "inventory"], () => supabase.from("my_accounts").select("id,site_name,domain,url,username,compromised,compromised_count,reused_count,weak,breaches,has_password,last_used_at,chosen_action,status,status_reason,difficulty,google_account_ids,automated_actions,updated_at,site_check,site_check_due").limit(5000));
+  const rows = useRows<InvRow[]>(["accounts", "inventory"], () => supabase.from("my_accounts").select("id,site_name,domain,url,username,compromised,compromised_count,reused_count,weak,breaches,has_password,last_used_at,chosen_action,status,status_reason,difficulty,google_account_ids,automated_actions,updated_at,site_check,site_check_due,sign_in_check_due").limit(5000));
   const gas = useRows<{ id: string; label: string; color: string }[]>(["google_accounts", "list"], () => supabase.from("google_accounts").select("id,label,color").order("created_at"));
   const [q, setQ] = useState("");
   const [selected, setSelected] = useState<Set<string>>(new Set());
@@ -59,7 +60,12 @@ export default function Inventory() {
     const r = await fn<{ queued: number }>("automation", { action: "site_check_all" });
     toast.success(`Checking ${r.queued} sites. Progress shows above the list.`);
   }, ["accounts"]);
-  const checking = (rows.data ?? []).filter((a) => a.site_check_due).length;
+  const checkSignIns = useSave(async () => {
+    const r = await fn<{ queued: number }>("automation", { action: "check_all" });
+    toast.success(r.queued ? `BEraced will sign in to ${r.queued} account${r.queued === 1 ? "" : "s"}, a few every five minutes. Progress shows above the list.` : "Every account with a saved password has already been checked.");
+  }, ["accounts"]);
+  const signingIn = (rows.data ?? []).filter((a) => a.sign_in_check_due).length;
+  const checking = (rows.data ?? []).filter((a) => a.site_check_due).length + signingIn;
   // refresh while the background check works through the list
   const qc = useQueryClient();
   useEffect(() => {
@@ -84,11 +90,17 @@ export default function Inventory() {
   return (
     <div>
       <PageHeader title="Accounts" subtitle="Every login from your Google accounts, riskiest first. Choose what should happen to each one; nothing is deleted until you confirm that site."
-        actions={<Button variant="outline" disabled={checkSites.isPending} onClick={() => checkSites.mutate(undefined)}><Globe className="mr-1 h-4 w-4" /> Find sites that no longer exist</Button>} />
+        actions={<div className="flex flex-wrap gap-2">
+          <Button variant="outline" disabled={checkSites.isPending} onClick={() => checkSites.mutate(undefined)}><Globe className="mr-1 h-4 w-4" /> Find sites that no longer exist</Button>
+          <RequireTwoStep what="let BEraced sign in with your saved passwords">
+            <Button disabled={checkSignIns.isPending} onClick={() => checkSignIns.mutate(undefined)}><Bot className="mr-1 h-4 w-4" /> Let BEraced check what it can do</Button>
+          </RequireTwoStep>
+        </div>} />
       {(checking > 0 || problems > 0) && (
         <div className="mb-3 flex flex-wrap items-center gap-2 rounded-lg border bg-amber-50 p-3 text-sm">
           <Globe className="h-4 w-4" />
-          {checking > 0 && <span>Checking which sites still exist: {checking} to go (a few minutes per 50). You can leave this page.</span>}
+          {checking - signingIn > 0 && <span>Checking which sites still exist: {checking - signingIn} to go (a few minutes per 50). You can leave this page.</span>}
+          {signingIn > 0 && <span>BEraced is signing in to your accounts to see what it can do: {signingIn} to go (a few every five minutes). It changes nothing. You can leave this page.</span>}
           {problems > 0 && <span>{problems} account{problems === 1 ? " is" : "s are"} on sites that are gone, abandoned, moved or not secure. <button className="underline" onClick={() => setF("site", "problem")}>Show them</button></span>}
         </div>
       )}

@@ -74,7 +74,7 @@ export async function nextAction(args: {
       continue;
     }
     try {
-      return { action: toAction(call.name, call.input as Record<string, unknown>, o, args.site.domain), usage: total };
+      return { action: toAction(call.name, call.input as Record<string, unknown>, o, args.site.domain, args.action), usage: total };
     } catch (e) {
       if (!(e instanceof AgentError)) throw e;
       messages.push({ role: "assistant", content: res.content as Anthropic.Beta.BetaContentBlockParam[] });

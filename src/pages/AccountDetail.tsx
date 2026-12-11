@@ -19,7 +19,7 @@ import { fn } from "@/integrations/supabase/client";
 import { useAuth } from "@/lib/auth";
 import { useEntitlements } from "@/lib/entitlements";
 import { DIFFICULTY } from "@/lib/labels";
-import { CHOICES, FINISHED, choicesFor, plainError, recommend, type Choice, type Verdict } from "@/lib/accountFlow";
+import { CHOICES, FINISHED, choicesFor, plainError, recommend, type Ability, type Choice, type SignInCheck, type Verdict } from "@/lib/accountFlow";
 import { cn } from "@/lib/utils";
 import type { InvRow } from "@/pages/Inventory";
 
@@ -27,6 +27,7 @@ interface Detail extends Omit<InvRow, "site_check"> {
   notes: string | null; unattended_ok: boolean; delete_url: string | null; privacy_url: string | null; privacy_email: string | null;
   directory_notes: string | null; grace_period_days: number | null; deactivates_only: boolean; compromised_count: number;
   site_check: SiteCheck | null; site_checked_at: string | null; site_check_due: boolean;
+  sign_in_check: SignInCheck | null; sign_in_checked_at: string | null;
 }
 interface SiteCheck { at: string; dns: string; web: { url: string; ok: boolean; status?: number; error?: string }[]; archive_last: string | null; verdict: Verdict; reason: string; moved_to?: string }
 interface RunItem { id: string; action: string; tier: string; mode: string; status: string; current_step: string | null; needs_you_reason: string | null; live_view_url: string | null; error: string | null; queued_at: string }
@@ -34,7 +35,7 @@ interface Approval { id: string; action: string; unattended: boolean; approved_a
 interface PrivacyReq { id: string; status: string; recipient: string | null; created_at: string; sent_at: string | null; deadline_at: string | null; answered_at: string | null }
 
 const AUTO_FOR: Record<string, string> = { delete: "delete_account", remove_data: "remove_data", keep_secure: "change_password" };
-const WORDS: Record<string, string> = { delete_account: "Delete the account", remove_data: "Remove your personal data", change_password: "Change the password", export_data: "Download your data" };
+const WORDS: Record<string, string> = { sign_in_check: "The sign-in check", delete_account: "Delete the account", remove_data: "Remove your personal data", change_password: "Change the password", export_data: "Download your data" };
 
 export default function AccountDetail() {
   const { id } = useParams();
@@ -88,6 +89,10 @@ export default function AccountDetail() {
     }
   }, [stale, autoChecked, siteCheck]);
   const forget = useSave(() => fn("automation", { action: "site_forget", account_id: id }), ["accounts", "events", "needs-count"], "Removed. BEraced no longer keeps this password.");
+  const checkStart = useSave(async () => {
+    const r = await fn<{ ok: boolean; reason?: string }>("automation", { action: "check_start", account_id: id });
+    if (!r.ok) toast.message(r.reason ?? "BEraced couldn't start the check");
+  }, ["run_items", "accounts", "events"]);
   const revoke = useSave((approval_id: string) => fn("automation", { action: "revoke", approval_id }), ["approvals"], "Approval withdrawn");
 
   if (!a.data) return <p className="text-muted-foreground">Loading…</p>;
@@ -95,10 +100,11 @@ export default function AccountDetail() {
   const checking = siteCheck.isPending || (!acc.site_check && Boolean(stale));
   const active = runs.data?.find((r) => ["queued", "running", "needs_you", "waiting_final_ok"].includes(r.status) && r.tier === "automated");
   const finished = FINISHED.includes(acc.status) && !choosing;
-  const rec = recommend(acc);
-  const options = choicesFor(acc);
+  const canCheck = Boolean(caps.data?.claude) && acc.has_password;
+  const rec = recommend(acc, Date.now(), { canCheck });
+  const options = choicesFor(acc, { canCheck });
   // a run in progress decides what's shown; otherwise what the user picked, else the recommendation
-  const runChoice = active ? (Object.entries(AUTO_FOR).find(([, v]) => v === active.action)?.[0] as Choice | undefined) : undefined;
+  const runChoice = active ? (active.action === "sign_in_check" ? "check" : Object.entries(AUTO_FOR).find(([, v]) => v === active.action)?.[0] as Choice | undefined) : undefined;
   const choice: Choice = runChoice ?? (picked && options.includes(picked) ? picked : rec.choice);
   const auto = AUTO_FOR[choice];
   const byRecipe = auto ? acc.automated_actions.includes(auto) : false;
@@ -120,7 +126,7 @@ export default function AccountDetail() {
 
       <div className="grid gap-4 lg:grid-cols-3">
         <div className="space-y-4 lg:col-span-2">
-          <Found acc={acc} checking={checking} onCheck={() => siteCheck.mutate(undefined)} lastRun={runs.data?.find((r) => !["queued", "running", "needs_you", "waiting_final_ok"].includes(r.status))}
+          <Found acc={acc} checking={checking} onCheck={() => siteCheck.mutate(undefined)} lastRun={runs.data?.find((r) => r.action !== "sign_in_check" && !["queued", "running", "needs_you", "waiting_final_ok"].includes(r.status))}
             request={requests.data?.[0]}
             password={mfa === "aal2" ? (
               pw ? <div className="flex items-center gap-2"><code className="rounded bg-muted px-2 py-1">{pw}</code><Button size="sm" variant="ghost" onClick={() => setPw(null)}>Hide</Button></div>
@@ -179,6 +185,20 @@ export default function AccountDetail() {
                         </>
                       )}
                     </>
+                  ) : choice === "check" ? (
+                    active ? <LiveRun r={active} site={acc.site_name} onAction={(action) => runAction.mutate({ action, run_item_id: active.id })} /> : (
+                      <div className="space-y-2 text-sm">
+                        <ul className="list-disc space-y-1 pl-5">
+                          <li>BEraced signs in {acc.site_check?.verdict === "moved" && acc.site_check.moved_to ? <>at <strong>{acc.site_check.moved_to}</strong> </> : ""}with your saved password, in a private browser.</li>
+                          <li>It looks through the account's settings and changes nothing.</li>
+                          <li>You don't need to watch. If the site sends a sign-in code, BEraced tells you.</li>
+                        </ul>
+                        <RequireTwoStep what="let BEraced sign in with your saved password">
+                          <Button onClick={() => checkStart.mutate(undefined)} disabled={checkStart.isPending}><Bot className="mr-1 h-4 w-4" /> {acc.sign_in_check ? "Check again" : "Check now"}</Button>
+                        </RequireTwoStep>
+                        {!ent.has("automation_runs") && <p className="text-xs text-muted-foreground"><Link to="/billing" className="underline">Automated runs aren't in your plan.</Link></p>}
+                      </div>
+                    )
                   ) : choice === "privacy" ? (
                     <div className="space-y-2 text-sm">
                       <p>BEraced writes the letter under the privacy law where you live. You check it and send it from your own email; BEraced then watches for the reply and the legal deadline.</p>
@@ -290,6 +310,32 @@ function Line({ tone, children }: { tone: Tone; children: React.ReactNode }) {
   );
 }
 
+const CAN: Record<Ability, string> = { yes: "yes", no: "no", unknown: "not sure" };
+
+/** What the robot found when it signed in. */
+function CheckLine({ c }: { c: SignInCheck }) {
+  const head = c.signed_in ? `BEraced signed in to ${c.domain}.`
+    : c.problem === "password_refused" ? `${c.domain} refused the saved password.`
+    : c.problem === "no_account" ? `There's no account with your sign-in on ${c.domain}.`
+    : c.problem === "needs_code" ? `${c.domain} asked for a sign-in code, so BEraced couldn't finish the check.`
+    : c.problem === "captcha" ? `${c.domain} showed a "prove you're human" test, so BEraced couldn't finish the check.`
+    : `BEraced couldn't finish signing in to ${c.domain}.`;
+  return (
+    <Line tone={c.signed_in ? "ok" : c.problem === "password_refused" || c.problem === "no_account" ? "warn" : "info"}>
+      <span className="font-medium">{head}</span>{c.summary && <span> {c.summary}</span>}
+      {c.signed_in && (
+        <ul className="mt-1 grid gap-x-4 text-muted-foreground sm:grid-cols-2">
+          <li>Can delete the account: {CAN[c.can_delete]}</li>
+          <li>Can remove personal details: {CAN[c.can_remove_data]}</li>
+          <li>Can change the password: {CAN[c.can_change_password]}</li>
+          <li>Two-step sign-in: {c.two_step === "unknown" ? "not sure" : c.two_step}</li>
+        </ul>
+      )}
+      <div className="mt-0.5 text-xs text-muted-foreground">Checked {format(new Date(c.at), "PP")}.</div>
+    </Line>
+  );
+}
+
 /** Step 1: the results of BEraced's checks and of anything already tried, in plain words. */
 function Found({ acc, checking, onCheck, lastRun, request, password }: { acc: Detail; checking: boolean; onCheck: () => void; lastRun?: RunItem; request?: PrivacyReq; password: React.ReactNode }) {
   const c = acc.site_check;
@@ -326,6 +372,8 @@ function Found({ acc, checking, onCheck, lastRun, request, password }: { acc: De
         {acc.weak && <Line tone="warn"><span className="font-medium">The password is weak:</span> short or easy to guess.</Line>}
         {pwOk && <Line tone="ok">No problems with the saved password.</Line>}
         {acc.breaches?.map((b) => <Line key={b} tone="warn">Your email for this site was in the <strong>{b}</strong> data breach.</Line>)}
+
+        {acc.sign_in_check && <CheckLine c={acc.sign_in_check} />}
 
         {lastRun && (
           <Line tone={lastRun.status === "done" ? "ok" : lastRun.status === "stopped" ? "info" : "bad"}>
@@ -406,12 +454,13 @@ function ApproveDialog({ open, onOpenChange, acc, action, canUnattended }: { ope
 function LiveRun({ r, site, onAction }: { r: RunItem; site: string; onAction: (a: "final_ok" | "stop" | "resume") => void }) {
   return (
     <div className={cn("rounded-md border p-3 text-sm", r.status === "needs_you" || r.status === "waiting_final_ok" ? "border-amber-300 bg-amber-50" : "bg-muted/40")}>
-      <div className="font-medium">{r.status === "queued" ? "Waiting to start…" : r.status === "waiting_final_ok" ? `Ready for the final step on ${site}` : r.status === "needs_you" ? `${site} needs you` : "Running"}</div>
+      <div className="font-medium">{r.status === "queued" ? "Waiting to start…" : r.status === "waiting_final_ok" ? `Ready for the final step on ${site}` : r.status === "needs_you" ? `${site} needs you` : r.action === "sign_in_check" ? `Signing in to ${site} and looking around` : "Running"}</div>
       {r.current_step && <p className="mt-1">Now: {r.current_step}</p>}
       {r.needs_you_reason === "mfa" && <p className="mt-1">Enter the sign-in code the site sent you, in the live view.</p>}
       {r.needs_you_reason === "captcha" && <p className="mt-1">Solve the CAPTCHA in the live view.</p>}
       {r.status === "needs_you" && <p className="mt-1">When you've done it in the live view, press Continue.</p>}
-      {r.mode === "claude" && r.status === "running" && <p className="mt-1 text-xs text-muted-foreground">BEraced's assistant is working out the steps on this site. You can watch in the live view.</p>}
+      {r.action === "sign_in_check" && r.status !== "needs_you" && <p className="mt-1 text-xs text-muted-foreground">You don't need to watch. BEraced changes nothing and shows what it found here when it's done.</p>}
+      {r.mode === "claude" && r.status === "running" && r.action !== "sign_in_check" && <p className="mt-1 text-xs text-muted-foreground">BEraced's assistant is working out the steps on this site. You can watch in the live view.</p>}
       <div className="mt-2 flex flex-wrap gap-2">
         {r.live_view_url && <Button size="sm" variant="outline" asChild><a href={r.live_view_url} target="_blank" rel="noreferrer"><MonitorPlay className="mr-1 h-4 w-4" /> Open live view</a></Button>}
         {r.status === "waiting_final_ok" && <Button size="sm" variant="destructive" onClick={() => onAction("final_ok")}><Hand className="mr-1 h-4 w-4" /> OK: press the final button</Button>}
