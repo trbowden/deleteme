@@ -1,9 +1,11 @@
 // DeleteMe automation runner: signs in to sites with Cloudflare Browser Run and follows a
 // recipe. Each run is a Workflow, so it survives waits for MFA codes, CAPTCHAs and the
 // user's final OK (up to 30 minutes) without holding a request open.
-// Deployed by .github/workflows/deploy-runner.yml. Secrets (wrangler secret put):
+// Deployed by .github/workflows/deploy-runner.yml. Secret (wrangler secret put or the dashboard,
+// type Secret):
 //   RUNNER_SECRET     shared with the Supabase functions (signs /start, authenticates callbacks)
-//   SUPABASE_FN_URL   https://<ref>.supabase.co/functions/v1
+// SUPABASE_FN_URL isn't secret, so it lives here: a plain-text variable added in the dashboard is
+// removed by the next deploy.
 {
   "$schema": "https://unpkg.com/wrangler@4/config-schema.json",
   "name": "deleteme-runner",
@@ -12,5 +14,6 @@
   "compatibility_flags": ["nodejs_compat"],
   "browser": { "binding": "BROWSER" },
   "workflows": [{ "name": "deleteme-run", "binding": "RUN", "class_name": "SiteRun" }],
+  "vars": { "SUPABASE_FN_URL": "https://cphslgdznpdafpsdsxci.supabase.co/functions/v1" },
   "observability": { "enabled": true }
 }
