@@ -7,6 +7,7 @@ import { nextRun, type ScheduleTiming } from "../_shared/schedule.ts";
 import { runJob, type JobType } from "../_shared/jobs.ts";
 import { checkPasswords } from "../_shared/checks.ts";
 import { refreshDirectory } from "../_shared/directory.ts";
+import { logEvent } from "../_shared/events.ts";
 import type { SupabaseClient } from "npm:@supabase/supabase-js@2";
 
 const TICK_BUDGET_MS = 120_000;
@@ -53,7 +54,32 @@ async function tick(admin: SupabaseClient) {
     if (left < 10_000) break;
     await checkPasswords(admin, u, Math.min(left - 5000, 30_000));
   }
-  return { ran: ran.length, password_users: users.length };
+  const stuck = await failStuckRuns(admin);
+  return { ran: ran.length, password_users: users.length, stuck };
+}
+
+// A run the robot never picked up (it couldn't reach BEraced, or never started) would otherwise
+// show "Waiting to start" forever. Watched runs start at once; scheduled ones may wait their turn.
+async function failStuckRuns(admin: SupabaseClient): Promise<number> {
+  const ago = (min: number) => new Date(Date.now() - min * 60000).toISOString();
+  const msg = "The robot didn't start. Please try again in a few minutes.";
+  const { data: watched } = await admin.from("run_items").select("id, user_id, account_id, accounts(site_name)")
+    .eq("status", "queued").is("run_id", null).lt("queued_at", ago(10)).limit(100);
+  const { data: scheduled } = await admin.from("run_items").select("id, user_id, account_id, accounts(site_name)")
+    .eq("status", "queued").not("run_id", "is", null).lt("queued_at", ago(6 * 60)).limit(100);
+  let n = 0;
+  for (const r of [...(watched ?? []), ...(scheduled ?? [])]) {
+    const { data: done } = await admin.from("run_items").update({ status: "failed", error: msg, finished_at: new Date().toISOString() })
+      .eq("id", r.id).eq("status", "queued").select("id");
+    if (!done?.length) continue;
+    n++;
+    await admin.from("accounts").update({ status: "failed", status_reason: msg }).eq("id", r.account_id);
+    // deno-lint-ignore no-explicit-any
+    const site = (r as any).accounts?.site_name ?? "this site";
+    await logEvent(admin, r.user_id, r.account_id, "run_failed", `${site}: the robot didn't start`, { run_item_id: r.id });
+  }
+  if (n) console.error(`runner: ${n} run(s) never started`);
+  return n;
 }
 
 serve(async (req, body) => {
