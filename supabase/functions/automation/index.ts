@@ -86,7 +86,8 @@ serve(async (req, body) => {
         new_password,
         steps: recipe?.steps ?? [],
         mode: item.mode,
-        start_url: acc.url || `https://${acc.domain}`,
+        // always https: plain http pages can be refused by the browser service and would send the password unencrypted
+        start_url: (acc.url || `https://${acc.domain}`).replace(/^http:\/\//i, "https://"),
         // a Claude run always stops for the user's OK before an irreversible click
         unattended_final_ok: item.mode === "claude" ? false : Boolean(appr?.unattended),
       };

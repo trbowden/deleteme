@@ -58,27 +58,30 @@ async function tick(admin: SupabaseClient) {
   return { ran: ran.length, password_users: users.length, stuck };
 }
 
-// A run the robot never picked up (it couldn't reach BEraced, or never started) would otherwise
-// show "Waiting to start" forever. Watched runs start at once; scheduled ones may wait their turn.
+// A run the robot never picked up, or that stopped without reporting, would otherwise show
+// "Waiting to start" or "Running" forever. Watched runs start at once; scheduled ones may wait their turn.
 async function failStuckRuns(admin: SupabaseClient): Promise<number> {
   const ago = (min: number) => new Date(Date.now() - min * 60000).toISOString();
-  const msg = "The robot didn't start. Please try again in a few minutes.";
+  const msg = "The robot stopped without finishing. Please try again in a few minutes.";
   const { data: watched } = await admin.from("run_items").select("id, user_id, account_id, accounts(site_name)")
     .eq("status", "queued").is("run_id", null).lt("queued_at", ago(10)).limit(100);
   const { data: scheduled } = await admin.from("run_items").select("id, user_id, account_id, accounts(site_name)")
     .eq("status", "queued").not("run_id", "is", null).lt("queued_at", ago(6 * 60)).limit(100);
+  // started but silent for 3 hours (each hand-over waits at most 30 minutes): the robot stopped without reporting
+  const { data: silent } = await admin.from("run_items").select("id, user_id, account_id, accounts(site_name)")
+    .in("status", ["running", "needs_you", "waiting_final_ok"]).lt("started_at", ago(3 * 60)).limit(100);
   let n = 0;
-  for (const r of [...(watched ?? []), ...(scheduled ?? [])]) {
+  for (const r of [...(watched ?? []), ...(scheduled ?? []), ...(silent ?? [])]) {
     const { data: done } = await admin.from("run_items").update({ status: "failed", error: msg, finished_at: new Date().toISOString() })
-      .eq("id", r.id).eq("status", "queued").select("id");
+      .eq("id", r.id).in("status", ["queued", "running", "needs_you", "waiting_final_ok"]).select("id");
     if (!done?.length) continue;
     n++;
     await admin.from("accounts").update({ status: "failed", status_reason: msg }).eq("id", r.account_id);
     // deno-lint-ignore no-explicit-any
     const site = (r as any).accounts?.site_name ?? "this site";
-    await logEvent(admin, r.user_id, r.account_id, "run_failed", `${site}: the robot didn't start`, { run_item_id: r.id });
+    await logEvent(admin, r.user_id, r.account_id, "run_failed", `${site}: the robot stopped without finishing`, { run_item_id: r.id });
   }
-  if (n) console.error(`runner: ${n} run(s) never started`);
+  if (n) console.error(`runner: ${n} run(s) stopped without finishing`);
   return n;
 }
 

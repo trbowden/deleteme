@@ -189,6 +189,16 @@ export class SiteRun extends WorkflowEntrypoint<Env, Params> {
   }
 
   async run(event: WorkflowEvent<Params>, step: WorkflowStep) {
+    try {
+      await this.runSteps(event, step);
+    } catch (e) {
+      // a step that ran out of retries: tell BEraced, or the run would show "Running" forever
+      const msg = friendlyError((e as Error).message ?? String(e));
+      await step.do("report error", () => tell(this.env, "runner_finish", { run_item_id: event.payload.run_item_id, outcome: "failed", error: msg }));
+    }
+  }
+
+  async runSteps(event: WorkflowEvent<Params>, step: WorkflowStep) {
     const { run_item_id: id, delay_seconds } = event.payload;
     const env = this.env;
     if (delay_seconds > 0) await step.sleep("pause between sites", `${delay_seconds} seconds`);
@@ -328,6 +338,16 @@ export class SiteRun extends WorkflowEntrypoint<Env, Params> {
 export interface ClaudeRunHelpers {
   finish: (outcome: "done" | "deactivated" | "failed", error?: string, evidence?: unknown) => Promise<boolean>;
   waitForUser: (label: string, check: () => Promise<boolean>) => Promise<"ok" | "stopped" | "timeout">;
+}
+
+/** Browser errors in words a user can act on (never includes a secret: these are page or network errors). */
+export function friendlyError(raw: string): string {
+  const m = raw.slice(0, 300);
+  if (/ERR_BLOCKED_BY_CLIENT/.test(m)) return `The robot's browser isn't allowed to open this site (${m}). Use the guided steps instead.`;
+  if (/ERR_NAME_NOT_RESOLVED|ERR_CONNECTION_REFUSED|ERR_CONNECTION_TIMED_OUT|ERR_ADDRESS_UNREACHABLE/.test(m)) return `The site didn't answer; it may no longer exist (${m}).`;
+  if (/ERR_CERT|SSL/.test(m)) return `The site's security certificate is broken (${m}).`;
+  if (/timeout|Timeout|timed out/.test(m)) return `The site took too long to load (${m}).`;
+  return `The robot stopped: ${m}`;
 }
 
 async function closeSession(env: Env, sessionId: string) {
