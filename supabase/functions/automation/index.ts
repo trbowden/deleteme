@@ -17,9 +17,11 @@
 //   capabilities  -> { claude }        whether Claude-guided runs are available to this user
 //   resume        { run_item_id }      the user did what a Claude run asked (code, CAPTCHA) and it may go on
 //   guide         { account_id }       Claude-written guided steps for the site (cached per site)
+//   check_start   { account_id }       sign-in check now: the robot signs in and reports what it can do (aal2)
+//   check_all     {}                   queue sign-in checks for every open account with a saved password (aal2)
 import { adminClient, HttpError, requireUser, serve, str, uuid } from "../_shared/auth.ts";
-import { ACTION_WORDS, claudeAllowed, newPassword, queueAutomation, type AutoAction } from "../_shared/automation.ts";
-import { historyLine, MAX_TURNS, recipeFromTrace, type Observation, type PageElement, type TraceEntry } from "../_shared/browser-agent.ts";
+import { ACTION_WORDS, claudeAllowed, followMovedSites, newPassword, queueAutomation, startSignInCheck, type AutoAction } from "../_shared/automation.ts";
+import { historyLine, MAX_TURNS, recipeFromTrace, workDomain, type AutoActionName, type Observation, type PageElement, type TraceEntry } from "../_shared/browser-agent.ts";
 import { claudeConfigured, nextAction, writeGuide } from "../_shared/claude.ts";
 import { credentialPurpose, decryptFor, encryptFor, fingerprint, userKeys } from "../_shared/vault.ts";
 import { logEvent } from "../_shared/events.ts";
@@ -50,13 +52,17 @@ serve(async (req, body) => {
     const admin = adminClient();
     const id = uuid(body.run_item_id, "run item");
     // recipes!recipe_id: run_items and recipes are linked two ways (recipes.learned_from), so name the link
-    const { data: item, error: itemErr } = await admin.from("run_items").select("*, accounts(id, site_name, domain, url, username, user_id), recipes!recipe_id(steps, checksum, domain)").eq("id", id).maybeSingle();
+    const { data: item, error: itemErr } = await admin.from("run_items").select("*, accounts(id, site_name, domain, url, username, user_id, site_check, status), recipes!recipe_id(steps, checksum, domain)").eq("id", id).maybeSingle();
     if (itemErr) throw new Error(`Couldn't read the run: ${itemErr.message}`);
     if (!item) throw new HttpError(404, "Run not found");
     // deno-lint-ignore no-explicit-any
     const acc = (item as any).accounts;
     // deno-lint-ignore no-explicit-any
     const recipe = (item as any).recipes;
+    const check = item.action === "sign_in_check";
+    // where the robot may work: the account's own domain, or the new address a moved site sends visitors to
+    const domain = workDomain(acc.domain, acc.site_check, await followMovedSites(admin));
+    const moved = domain !== acc.domain;
 
     if (action === "runner_poll") return { status: item.status };
 
@@ -81,15 +87,15 @@ serve(async (req, body) => {
       }
       return {
         action: item.action,
-        site: { name: acc.site_name, domain: acc.domain, url: acc.url },
-        allowed_domain: acc.domain, // the runner refuses to type the password on any other domain
+        site: { name: acc.site_name, domain, url: moved ? null : acc.url },
+        allowed_domain: domain, // the runner refuses to type the password on any other domain
         username: acc.username,
         password,
         new_password,
         steps: recipe?.steps ?? [],
         mode: item.mode,
         // always https: plain http pages can be refused by the browser service and would send the password unencrypted
-        start_url: (acc.url || `https://${acc.domain}`).replace(/^http:\/\//i, "https://"),
+        start_url: (moved ? `https://${domain}` : acc.url || `https://${domain}`).replace(/^http:\/\//i, "https://"),
         // a Claude run always stops for the user's OK before an irreversible click
         unattended_final_ok: item.mode === "claude" ? false : Boolean(appr?.unattended),
       };
@@ -110,10 +116,13 @@ serve(async (req, body) => {
           : patch.needs_you_reason === "captcha" ? `${acc.site_name} is showing a CAPTCHA. Open the live view and solve it.`
           : patch.current_step ? `${acc.site_name} needs you: ${String(patch.current_step).slice(0, 300)} Then press Continue on the account page.`
           : `${acc.site_name} needs you to continue.`;
+        // (a sign-in check hands over only for a code or CAPTCHA; the account goes back to "reviewed" when it ends)
         await admin.from("accounts").update({ status: "needs_you", status_reason: why }).eq("id", acc.id);
         await notify(admin, item.user_id, { kind: "needs_you", title: `${acc.site_name} needs you now`, body: `${why} BEraced waits 30 minutes.`, link: `/accounts/${acc.id}`, urgent: true });
-      } else if (patch.status === "running") {
+      } else if (patch.status === "running" && !check) {
         await admin.from("accounts").update({ status: "in_progress", status_reason: null }).eq("id", acc.id);
+      } else if (patch.status === "running" && acc.status === "needs_you") {
+        await admin.from("accounts").update({ status: "reviewed", status_reason: null }).eq("id", acc.id);
       }
       if (patch.current_step) await logEvent(admin, item.user_id, acc.id, "run_step", String(patch.current_step), { run_item_id: id });
       return { ok: true };
@@ -147,7 +156,7 @@ serve(async (req, body) => {
       const { data: dir } = await admin.from("site_directory").select("notes, delete_url").eq("domain", acc.domain).maybeSingle();
       const hint = [dir?.delete_url ? `Delete page: ${dir.delete_url}` : "", dir?.notes ?? ""].filter(Boolean).join(" ") || null;
       const { action: next, usage } = await nextAction({
-        action: item.action as AutoAction, site: { name: acc.site_name, domain: acc.domain }, username: acc.username,
+        action: item.action as AutoActionName, site: { name: acc.site_name, domain }, username: acc.username,
         directoryHint: hint, observation, screenshotJpegB64: shot, turn: trace.length, history: trace.map((t) => historyLine(t.action, t.result)),
       });
       trace.push({ turn: trace.length, url: observation.url, action: next });
@@ -155,6 +164,17 @@ serve(async (req, body) => {
         ai_trace: trace, ai_turns: trace.length, current_step: next.label.slice(0, 300),
         ai_input_tokens: (item.ai_input_tokens ?? 0) + usage.input_tokens, ai_output_tokens: (item.ai_output_tokens ?? 0) + usage.output_tokens,
       }).eq("id", id);
+      if (next.kind === "report") {
+        // the check's result lives on the account; the runner just ends the run
+        const at = new Date().toISOString();
+        await admin.from("accounts").update({ sign_in_check: { ...next.report, at, domain }, sign_in_checked_at: at }).eq("id", acc.id);
+        if (next.report.delete_page) {
+          await admin.from("site_directory").upsert({ domain, name: acc.site_name, source: "deleteme" }, { onConflict: "domain", ignoreDuplicates: true });
+          await admin.from("site_directory").update({ delete_url: next.report.delete_page }).eq("domain", domain).is("delete_url", null);
+        }
+        await logEvent(admin, item.user_id, acc.id, "check_report", next.report.signed_in ? `BEraced signed in to ${acc.site_name} and checked what it can do there` : `BEraced couldn't sign in to ${acc.site_name}`, { run_item_id: id });
+        return { action: { kind: "done", outcome: "done", confirmation_text: "", label: "Finished checking" } };
+      }
       await logEvent(admin, item.user_id, acc.id, "run_step", next.kind === "give_up" ? `Assistant stopped: ${next.reason}` : next.label, { run_item_id: id });
       return { action: next };
     }
@@ -165,6 +185,24 @@ serve(async (req, body) => {
       const evidence = body.evidence ? [...(item.evidence ?? []), body.evidence] : item.evidence;
       const error = typeof body.error === "string" ? body.error.slice(0, 2000) : null;
       await admin.from("run_items").update({ status: outcome === "failed" ? "failed" : "done", error, evidence, finished_at: new Date().toISOString() }).eq("id", id);
+      if (check) {
+        // a look-only check leaves the account as it was; its report (if any) is already saved
+        if (outcome === "failed") {
+          const at = new Date().toISOString();
+          await admin.from("accounts").update({
+            sign_in_check: { signed_in: false, problem: "other", can_delete: "unknown", can_remove_data: "unknown", can_change_password: "unknown", can_export: "unknown", two_step: "unknown", delete_page: "", summary: error ?? "The check didn't finish.", at, domain, failed: true },
+            sign_in_checked_at: at,
+          }).eq("id", acc.id);
+        }
+        if (["in_progress", "needs_you"].includes(acc.status)) await admin.from("accounts").update({ status: "reviewed", status_reason: null }).eq("id", acc.id);
+        await notify(admin, item.user_id, {
+          kind: "run_report",
+          title: outcome === "failed" ? `${acc.site_name}: the sign-in check didn't finish` : `${acc.site_name}: sign-in check finished`,
+          body: outcome === "failed" ? `${error ?? "Something went wrong"}.` : "See what BEraced can do for this account.",
+          link: `/accounts/${acc.id}`,
+        });
+        return { ok: true };
+      }
       if (item.approval_id && outcome !== "failed") await admin.from("approvals").update({ used_at: new Date().toISOString() }).eq("id", item.approval_id);
       if (item.recipe_id) {
         // a recipe whose page no longer matches is set aside; the next watched run lets Claude find the new way
@@ -173,7 +211,7 @@ serve(async (req, body) => {
           ? { last_failure_at: new Date().toISOString(), failure_note: error, ...(siteChanged ? { status: "broken" } : {}) }
           : { last_success_at: new Date().toISOString() }).eq("id", item.recipe_id);
       }
-      if (item.mode === "claude" && outcome !== "failed") await learnRecipe(admin, item, acc);
+      if (item.mode === "claude" && outcome !== "failed") await learnRecipe(admin, item, { ...acc, domain, url: moved ? null : acc.url });
       if (item.action === "change_password") {
         const { data: cred } = await admin.from("credentials").select("pending_password_ciphertext").eq("account_id", acc.id).maybeSingle();
         if (outcome !== "failed" && cred?.pending_password_ciphertext) {
@@ -279,6 +317,27 @@ serve(async (req, body) => {
     if (!a) throw new HttpError(404, "Account not found");
     await forgetGoneSite(admin, user.id, accountId);
     return { ok: true };
+  }
+
+  if (action === "check_start") {
+    // signs in with the saved password, so two-step sign-in is required
+    const c = await requireUser(req, { aal2: true });
+    const accountId = uuid(body.account_id, "account");
+    const { data: a } = await c.db.from("accounts").select("id").eq("id", accountId).maybeSingle();
+    if (!a) throw new HttpError(404, "Account not found");
+    return await startSignInCheck(admin, user.id, accountId, { watched: false });
+  }
+
+  if (action === "check_all") {
+    // the 5-minute tick works through these a few at a time
+    await requireUser(req, { aal2: true });
+    if (!(await claudeAllowed(admin, user.id))) throw new HttpError(403, "Sign-in checks aren't available yet");
+    const { data, error } = await admin.from("accounts").update({ sign_in_check_due: true }).eq("user_id", user.id).eq("has_password", true)
+      .is("sign_in_checked_at", null).not("status", "in", "(done,deactivated,ignored,site_gone)").select("id");
+    if (error) throw error;
+    // each check waits for the account's site check, so queue those that never had one
+    await admin.from("accounts").update({ site_check_due: true }).eq("user_id", user.id).eq("sign_in_check_due", true).is("site_check", null);
+    return { queued: data?.length ?? 0 };
   }
 
   if (action === "capabilities") {

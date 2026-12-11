@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
-  AgentError, hostAllowed, isRiskyText, looksPersonal, recipeFromTrace, toAction,
+  AgentError, hostAllowed, isRiskyText, looksPersonal, recipeFromTrace, toAction, workDomain,
   type Observation, type TraceEntry,
 } from "@shared/browser-agent.ts";
 
@@ -98,5 +98,36 @@ describe("learning a recipe", () => {
   it("needs a confirmation at the end", () => {
     const r = recipeFromTrace("https://example.com/", trace.slice(0, 2), "delete_account");
     expect(r.review_reasons).toContain("The run didn't end with a confirmation");
+  });
+});
+
+describe("sign-in check runs", () => {
+  const page = { url: "https://www.example.com/settings", title: "Settings", elements: [
+    { i: 0, tag: "a", text: "Privacy", selector: "#p" },
+    { i: 1, tag: "button", text: "Delete account", selector: "#d" },
+    { i: 2, tag: "button", text: "Save changes", selector: "#s" },
+    { i: 3, tag: "button", text: "Sign in", selector: "#in" },
+    { i: 4, tag: "input", type: "text", text: "Search", selector: "#q" },
+    { i: 5, tag: "button", text: "Continue to delete account", selector: "#c" },
+  ] };
+  it("only looks: refuses clicks that delete or save, and free text", () => {
+    expect(toAction("click", { element: 0, why: "x" }, page, "example.com", "sign_in_check")).toMatchObject({ needs_ok: false });
+    expect(toAction("click", { element: 3, why: "x" }, page, "example.com", "sign_in_check")).toMatchObject({ kind: "click" });
+    expect(() => toAction("click", { element: 1 }, page, "example.com", "sign_in_check")).toThrow(AgentError);
+    expect(() => toAction("click", { element: 2 }, page, "example.com", "sign_in_check")).toThrow(AgentError);
+    expect(() => toAction("click", { element: 5 }, page, "example.com", "sign_in_check")).toThrow(AgentError);
+    expect(() => toAction("type_text", { element: 4, value: "text", text: "hello" }, page, "example.com", "sign_in_check")).toThrow(AgentError);
+    expect(() => toAction("type_text", { element: 4, value: "new_password" }, page, "example.com", "sign_in_check")).toThrow(AgentError);
+  });
+  it("reports only in a check, and keeps a delete page on the site", () => {
+    const input = { signed_in: true, problem: "none", can_delete: "yes", can_remove_data: "maybe", can_change_password: "yes", can_export: "no", two_step: "off", delete_page: "https://evil.io/x", summary: "ok" };
+    expect(() => toAction("report", input, page, "example.com")).toThrow(AgentError);
+    const r = toAction("report", input, page, "example.com", "sign_in_check");
+    expect(r).toMatchObject({ kind: "report", report: { can_remove_data: "unknown", delete_page: "" } });
+  });
+  it("follows a moved site to its new address", () => {
+    expect(workDomain("analyticbridge.com", { verdict: "moved", moved_to: "www.techtarget.com" })).toBe("techtarget.com");
+    expect(workDomain("analyticbridge.com", { verdict: "moved", moved_to: "techtarget.com" }, false)).toBe("analyticbridge.com");
+    expect(workDomain("analyticbridge.com", { verdict: "up" })).toBe("analyticbridge.com");
   });
 });

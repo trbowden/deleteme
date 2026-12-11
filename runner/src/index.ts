@@ -137,6 +137,11 @@ export class SiteRun extends WorkflowEntrypoint<Env, Params> {
         await finish("failed", a.reason || "BEraced's assistant couldn't finish on this site");
         return;
       }
+      if (a.kind === "done" && job.action === "sign_in_check") {
+        // a look-only check: BEraced already saved the report; there is no page result to confirm
+        await finish("done", undefined, { kind: "check_report", at: new Date().toISOString() });
+        return;
+      }
       if (a.kind === "done") {
         const seen = await step.do(`verify ${n}`, async () => {
           const { browser, page } = await attach(env, sessionId);

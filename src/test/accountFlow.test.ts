@@ -39,3 +39,31 @@ describe("account flow", () => {
     expect(plainError("Navigation timeout of 30000 ms exceeded")).toBe("The site took too long to answer.");
   });
 });
+
+describe("sign-in check", () => {
+  const check = (over: Partial<NonNullable<FlowAccount["sign_in_check"]>> = {}) => ({
+    at: "2026-12-11", domain: "techtarget.com", signed_in: true, problem: "none" as const, can_delete: "yes" as const, can_remove_data: "yes" as const,
+    can_change_password: "yes" as const, can_export: "unknown" as const, two_step: "off" as const, delete_page: "", summary: "", ...over,
+  });
+  const moved = { ...base, site_check: { verdict: "moved" as const, moved_to: "techtarget.com" } };
+  it("recommends signing in to check first, on a working or moved site", () => {
+    expect(recommend(base, now, { canCheck: true }).choice).toBe("check");
+    expect(recommend(moved, now, { canCheck: true })).toMatchObject({ choice: "check" });
+    expect(recommend(moved, now, { canCheck: true }).why).toContain("techtarget.com");
+  });
+  it("never signs in to a gone or insecure site", () => {
+    expect(choicesFor({ ...base, site_check: { verdict: "gone" } }, { canCheck: true })).not.toContain("check");
+    expect(choicesFor({ ...base, site_check: { verdict: "insecure" } }, { canCheck: true })).not.toContain("check");
+  });
+  it("offers the robot on a moved site once it has signed in there", () => {
+    const a = { ...moved, sign_in_check: check(), last_used_at: "2020-01-01" };
+    expect(recommend(a, now, { canCheck: true }).choice).toBe("delete");
+    expect(choicesFor(a, { canCheck: true })).toEqual(expect.arrayContaining(["delete", "remove_data", "keep_secure", "check"]));
+  });
+  it("uses what the check found", () => {
+    expect(recommend({ ...base, sign_in_check: check({ signed_in: false, problem: "no_account" }) }, now, { canCheck: true }).choice).toBe("remove");
+    expect(recommend({ ...base, sign_in_check: check({ signed_in: false, problem: "password_refused" }) }, now, { canCheck: true }).choice).toBe("privacy");
+    expect(recommend({ ...base, last_used_at: "2020-01-01", sign_in_check: check({ can_delete: "no" }) }, now, { canCheck: true }).choice).toBe("privacy");
+    expect(recommend({ ...base, sign_in_check: check() }, now, { canCheck: true }).why).toContain("Two-step");
+  });
+});

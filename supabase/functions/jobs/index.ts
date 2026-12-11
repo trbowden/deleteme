@@ -9,6 +9,7 @@ import { checkPasswords } from "../_shared/checks.ts";
 import { refreshDirectory } from "../_shared/directory.ts";
 import { logEvent } from "../_shared/events.ts";
 import { checkAccountSite } from "../_shared/sites-gone.ts";
+import { startSignInCheck } from "../_shared/automation.ts";
 import type { SupabaseClient } from "npm:@supabase/supabase-js@2";
 
 const TICK_BUDGET_MS = 120_000;
@@ -57,7 +58,8 @@ async function tick(admin: SupabaseClient) {
   }
   const stuck = await failStuckRuns(admin);
   const sites = await siteChecks(admin, t0);
-  return { ran: ran.length, password_users: users.length, stuck, sites };
+  const sign_in_checks = await signInChecks(admin);
+  return { ran: ran.length, password_users: users.length, stuck, sites, sign_in_checks };
 }
 
 // Site checks the user asked for ("Check which sites still exist"), and daily re-checks of sites
@@ -72,6 +74,24 @@ async function siteChecks(admin: SupabaseClient, t0: number): Promise<number> {
   for (let i = 0; i < list.length; i += 6) {
     if (Date.now() - t0 > TICK_BUDGET_MS - 30_000) break;
     await Promise.all(list.slice(i, i + 6).map((a) => checkAccountSite(admin, a).then(() => n++).catch((e) => console.error("site check", a.domain, e))));
+  }
+  return n;
+}
+
+// Sign-in checks the user queued ("Let BEraced check all my accounts"): a few per tick, spaced a
+// minute apart, after the account's site check (a gone or insecure site isn't signed in to).
+async function signInChecks(admin: SupabaseClient): Promise<number> {
+  const { data: due } = await admin.from("accounts").select("id, user_id, site_check, site_check_due").eq("sign_in_check_due", true).order("updated_at").limit(10);
+  let n = 0;
+  for (const a of due ?? []) {
+    if (n >= 3) break;
+    if (!a.site_check || a.site_check_due) continue; // wait for the site check first
+    try {
+      const r = await startSignInCheck(admin, a.user_id, a.id, { delaySeconds: n * 60 });
+      if (r.ok) n++;
+    } catch (e) {
+      console.error("sign-in check", a.id, (e as Error).message);
+    }
   }
   return n;
 }

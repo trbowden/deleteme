@@ -212,3 +212,24 @@ begin
   end;
   delete from public.accounts where id = aid;
 end $$;
+
+-- sign-in check columns: shown by my_accounts, and a signed-in user can't set them directly
+do $$
+declare aid uuid;
+begin
+  insert into public.accounts (user_id, site_name, domain, username)
+    values ('00000000-0000-0000-0000-00000000000a', 'Check Site', 'check-site.example', 'check-test') returning id into aid;
+  update public.accounts set sign_in_check = '{"signed_in":true}', sign_in_checked_at = now() where id = aid;
+  if (select sign_in_check->>'signed_in' from public.my_accounts where id = aid) is distinct from 'true' then
+    raise exception 'my_accounts misses sign_in_check';
+  end if;
+  set local role authenticated;
+  perform set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000a', true);
+  perform set_config('request.jwt.claims', '{"sub":"00000000-0000-0000-0000-00000000000a","role":"authenticated"}', true);
+  update public.accounts set sign_in_check_due = true, sign_in_check = '{"signed_in":false}', notes = 'mine' where id = aid;
+  reset role;
+  if (select sign_in_check_due or sign_in_check->>'signed_in' = 'false' or notes is distinct from 'mine' from public.accounts where id = aid) then
+    raise exception 'a user could set sign-in check columns (or lost their own edit)';
+  end if;
+  delete from public.accounts where id = aid;
+end $$;

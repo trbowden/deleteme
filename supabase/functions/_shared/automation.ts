@@ -123,6 +123,42 @@ export async function queueAutomation(
 }
 
 /**
+ * A sign-in check: the robot signs in, looks through the account's settings and reports what
+ * BEraced could do there. It changes nothing, so it may run without the user watching (Tim,
+ * 2026-12-11). Needs Claude, a saved password and a run left this month.
+ */
+export async function startSignInCheck(admin: SupabaseClient, userId: string, accountId: string, opts: { delaySeconds?: number; watched?: boolean } = {}): Promise<QueueResult> {
+  const { data: account } = await admin.from("accounts").select("id, site_name, has_password, status, site_check")
+    .eq("id", accountId).eq("user_id", userId).maybeSingle();
+  await admin.from("accounts").update({ sign_in_check_due: false }).eq("id", accountId);
+  if (!account) return { ok: false, reason: "Account not found" };
+  if (!account.has_password) return { ok: false, reason: `${account.site_name}: BEraced has no saved password to sign in with` };
+  const verdict = (account.site_check as { verdict?: string } | null)?.verdict;
+  if (verdict && !["up", "moved"].includes(verdict)) return { ok: false, reason: `${account.site_name}: the site isn't in a state to sign in to` };
+  if (!(await claudeAllowed(admin, userId))) return { ok: false, reason: "Sign-in checks aren't available yet" };
+  if ((await monthlyRunsLeft(admin, userId)) <= 0) return { ok: false, reason: "You've used this month's automated runs" };
+  const { data: busy } = await admin.from("run_items").select("id").eq("account_id", accountId)
+    .in("status", ["queued", "running", "needs_you", "waiting_final_ok"]).eq("tier", "automated").limit(1);
+  if (busy?.length) return { ok: false, reason: `${account.site_name}: the robot is already working on this account` };
+  const { data: item, error } = await admin.from("run_items").insert({
+    user_id: userId, account_id: accountId, action: "sign_in_check", tier: "automated", status: "queued", mode: "claude",
+  }).select("id").single();
+  if (error) throw error;
+  await logEvent(admin, userId, accountId, "run_queued", `BEraced is signing in to ${account.site_name} to see what it can do there (it changes nothing)`, { run_item_id: item.id });
+  if (!(await dispatchToRunner(item.id, opts.delaySeconds ?? 0, opts.watched ?? false))) {
+    await admin.from("run_items").update({ status: "failed", error: "The automation service isn't set up yet", finished_at: new Date().toISOString() }).eq("id", item.id);
+    return { ok: false, run_item_id: item.id, reason: "The automation service isn't set up yet" };
+  }
+  return { ok: true, run_item_id: item.id, tier: "automated" };
+}
+
+/** Whether runs follow a moved site to its new address (app_settings.follow_moved_sites, default on). */
+export async function followMovedSites(admin: SupabaseClient): Promise<boolean> {
+  const { data } = await admin.from("app_settings").select("value").eq("key", "follow_moved_sites").maybeSingle();
+  return data?.value !== false;
+}
+
+/**
  * Whether this user may start Claude-guided runs: the Claude key is set and the admin setting
  * app_settings.ai_runs allows it ('users' = everyone, 'admins' = admins only, 'off').
  */
