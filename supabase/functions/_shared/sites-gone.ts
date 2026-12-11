@@ -27,11 +27,11 @@ export async function checkAccountSite(admin: SupabaseClient, acc: Acc): Promise
     await notify(admin, acc.user_id, {
       kind: "site_gone",
       title: `${acc.site_name} no longer exists`,
-      body: `${c.reason} You can remove it and its saved password from BEraced.`,
+      body: `${c.reason} Open it in BEraced to remove it from your list.`,
       link: `/accounts/${acc.id}`,
     });
   } else if (c.verdict !== "up") {
-    await logEvent(admin, acc.user_id, acc.id, "site_check", `${acc.site_name} didn't answer: ${c.reason}`);
+    await logEvent(admin, acc.user_id, acc.id, "site_check", `Site check: ${c.reason}`);
   }
   return c;
 }
@@ -46,8 +46,8 @@ export async function forgetGoneSite(admin: SupabaseClient, userId: string, acco
   await admin.from("credentials").delete().eq("account_id", accountId).eq("user_id", userId);
   await admin.from("accounts").update({
     status: "site_gone", has_password: false, compromised: false, compromised_count: 0, weak: false, strength: null,
-    done_at: new Date().toISOString(), status_reason: "Site gone. Saved password deleted from BEraced.",
+    done_at: new Date().toISOString(), status_reason: "Removed from your list. BEraced deleted its saved password.",
   }).eq("id", accountId);
   await admin.rpc("refresh_reuse", { p_user: userId });
-  await logEvent(admin, userId, accountId, "site_forgotten", `Removed ${acc.site_name}: the site is gone, and its saved password was deleted from BEraced`);
+  await logEvent(admin, userId, accountId, "site_forgotten", `Removed ${acc.site_name} from your list, and deleted its saved password from BEraced`);
 }

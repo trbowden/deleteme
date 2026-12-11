@@ -1,4 +1,5 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
+import { useQueryClient } from "@tanstack/react-query";
 import { Link, useSearchParams } from "react-router-dom";
 import { toast } from "sonner";
 import { Bot, Globe, Search } from "lucide-react";
@@ -17,13 +18,16 @@ export interface InvRow {
   id: string; site_name: string; domain: string; url: string | null; username: string; compromised: boolean; compromised_count: number; reused_count: number;
   weak: boolean; breaches: string[]; has_password: boolean; last_used_at: string | null; chosen_action: string; status: string; status_reason: string | null;
   difficulty: string | null; google_account_ids: string[]; automated_actions: string[]; updated_at: string;
+  site_check: { verdict: string } | null; site_check_due: boolean;
 }
+
+const SITE_FILTER: [string, string][] = [["problem", "Any site problem"], ["gone", "No longer exists"], ["abandoned", "Looks abandoned"], ["moved", "Moved"], ["insecure", "Not secure"], ["down", "Not answering"]];
 
 const risk = (a: InvRow) => (a.compromised ? 100 : 0) + (a.breaches?.length ? 40 : 0) + Math.min(a.reused_count, 10) * 5 + (a.weak ? 10 : 0);
 
 export default function Inventory() {
   const [params, setParams] = useSearchParams();
-  const rows = useRows<InvRow[]>(["accounts", "inventory"], () => supabase.from("my_accounts").select("id,site_name,domain,url,username,compromised,compromised_count,reused_count,weak,breaches,has_password,last_used_at,chosen_action,status,status_reason,difficulty,google_account_ids,automated_actions,updated_at").limit(5000));
+  const rows = useRows<InvRow[]>(["accounts", "inventory"], () => supabase.from("my_accounts").select("id,site_name,domain,url,username,compromised,compromised_count,reused_count,weak,breaches,has_password,last_used_at,chosen_action,status,status_reason,difficulty,google_account_ids,automated_actions,updated_at,site_check,site_check_due").limit(5000));
   const gas = useRows<{ id: string; label: string; color: string }[]>(["google_accounts", "list"], () => supabase.from("google_accounts").select("id,label,color").order("created_at"));
   const [q, setQ] = useState("");
   const [selected, setSelected] = useState<Set<string>>(new Set());
@@ -41,6 +45,9 @@ export default function Inventory() {
       if (f("issue") === "breached" && !a.breaches?.length) return false;
       if (f("issue") === "any" && !(a.compromised || a.reused_count || a.weak || a.breaches?.length)) return false;
       if (f("status") !== "all" && a.status !== f("status")) return false;
+      const sv = a.site_check?.verdict;
+      if (f("site") === "problem" && !(sv && sv !== "up" && a.status !== "site_gone")) return false;
+      if (!["all", "problem"].includes(f("site")) && (sv !== f("site") || a.status === "site_gone")) return false;
       if (f("action") !== "all" && a.chosen_action !== f("action")) return false;
       if (f("difficulty") !== "all" && a.difficulty !== f("difficulty")) return false;
       if (f("unused") !== "all" && !(a.last_used_at && new Date(a.last_used_at).getTime() < yearsAgo(Number(f("unused"))))) return false;
@@ -50,8 +57,17 @@ export default function Inventory() {
 
   const checkSites = useSave(async () => {
     const r = await fn<{ queued: number }>("automation", { action: "site_check_all" });
-    toast.success(`Checking ${r.queued} sites in the background. Sites that no longer exist will show "Not possible" with "Site gone", and you'll get a notice for each.`);
+    toast.success(`Checking ${r.queued} sites. Progress shows above the list.`);
   }, ["accounts"]);
+  const checking = (rows.data ?? []).filter((a) => a.site_check_due).length;
+  // refresh while the background check works through the list
+  const qc = useQueryClient();
+  useEffect(() => {
+    if (!checking) return;
+    const t = setInterval(() => qc.invalidateQueries({ queryKey: ["accounts", "inventory"] }), 20000);
+    return () => clearInterval(t);
+  }, [checking, qc]);
+  const problems = (rows.data ?? []).filter((a) => a.site_check && a.site_check.verdict !== "up" && a.status !== "site_gone").length;
   const bulk = useSave(async (patch: Record<string, unknown>) => {
     const ids = [...selected];
     for (let i = 0; i < ids.length; i += 200) {
@@ -69,10 +85,18 @@ export default function Inventory() {
     <div>
       <PageHeader title="Accounts" subtitle="Every login from your Google accounts, riskiest first. Choose what should happen to each one; nothing is deleted until you confirm that site."
         actions={<Button variant="outline" disabled={checkSites.isPending} onClick={() => checkSites.mutate(undefined)}><Globe className="mr-1 h-4 w-4" /> Find sites that no longer exist</Button>} />
+      {(checking > 0 || problems > 0) && (
+        <div className="mb-3 flex flex-wrap items-center gap-2 rounded-lg border bg-amber-50 p-3 text-sm">
+          <Globe className="h-4 w-4" />
+          {checking > 0 && <span>Checking which sites still exist: {checking} to go (a few minutes per 50). You can leave this page.</span>}
+          {problems > 0 && <span>{problems} account{problems === 1 ? " is" : "s are"} on sites that are gone, abandoned, moved or not secure. <button className="underline" onClick={() => setF("site", "problem")}>Show them</button></span>}
+        </div>
+      )}
       <div className="mb-3 flex flex-wrap gap-2">
         <div className="relative"><Search className="absolute left-2 top-2.5 h-4 w-4 text-muted-foreground" /><Input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search site or username" className="w-56 pl-8" /></div>
         <Filter label="Google account" value={f("ga")} onChange={(v) => setF("ga", v)} options={(gas.data ?? []).map((g) => [g.id, g.label])} />
         <Filter label="Issue" value={f("issue")} onChange={(v) => setF("issue", v)} options={[["any", "Any issue"], ["compromised", "Leaked"], ["reused", "Reused"], ["weak", "Weak"], ["breached", "In a breach"]]} />
+        <Filter label="Site" value={f("site")} onChange={(v) => setF("site", v)} options={SITE_FILTER} />
         <Filter label="Status" value={f("status")} onChange={(v) => setF("status", v)} options={Object.entries(STATUS).map(([k, v]) => [k, v.label])} />
         <Filter label="Action" value={f("action")} onChange={(v) => setF("action", v)} options={Object.entries(ACTIONS).map(([k, v]) => [k, v.label])} />
         <Filter label="Difficulty" value={f("difficulty")} onChange={(v) => setF("difficulty", v)} options={Object.entries(DIFFICULTY)} />

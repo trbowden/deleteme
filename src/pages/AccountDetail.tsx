@@ -27,7 +27,7 @@ interface Detail extends InvRow {
   directory_notes: string | null; grace_period_days: number | null; deactivates_only: boolean; compromised_count: number;
   site_check: SiteCheck | null; site_checked_at: string | null; site_check_due: boolean;
 }
-interface SiteCheck { at: string; dns: string; web: { url: string; ok: boolean; status?: number; error?: string }[]; archive_last: string | null; verdict: "up" | "down" | "gone"; reason: string }
+interface SiteCheck { at: string; dns: string; web: { url: string; ok: boolean; status?: number; error?: string }[]; archive_last: string | null; verdict: "up" | "down" | "gone" | "abandoned" | "moved" | "insecure"; reason: string; moved_to?: string }
 interface RunItem { id: string; action: string; tier: string; mode: string; status: string; current_step: string | null; needs_you_reason: string | null; live_view_url: string | null; error: string | null; queued_at: string }
 interface Approval { id: string; action: string; unattended: boolean; approved_at: string; expires_at: string; used_at: string | null; revoked_at: string | null }
 interface Ev { id: number; kind: string; message: string; created_at: string }
@@ -73,10 +73,18 @@ export default function AccountDetail() {
   }, ["run_items", "accounts", "events", "needs-count"]);
   const runAction = useSave((v: { action: string; run_item_id: string }) => fn("automation", v), ["run_items", "accounts", "events", "needs-count"]);
   const resolve = useSave((outcome: string) => fn("automation", { action: "resolve", account_id: id, outcome }), ["accounts", "events", "run_items", "needs-count"], "Saved");
-  const siteCheck = useSave(async () => {
-    const c = await fn<SiteCheck>("automation", { action: "site_check", account_id: id });
-    toast.message(c.verdict === "up" ? "The site is still there." : c.reason);
-  }, ["accounts", "events"]);
+  // the result shows in the account's "Is the site still there?" box, not in a passing toast
+  const siteCheck = useSave(() => fn<SiteCheck>("automation", { action: "site_check", account_id: id }), ["accounts", "events"]);
+  // check once on opening when the site was never checked, or not for 30 days
+  const stale = a.data && !["done", "deactivated", "ignored", "site_gone"].includes(a.data.status)
+    && (!a.data.site_checked_at || Date.now() - new Date(a.data.site_checked_at).getTime() > 30 * 86400000);
+  const [autoChecked, setAutoChecked] = useState(false);
+  useEffect(() => {
+    if (stale && !autoChecked) {
+      setAutoChecked(true);
+      siteCheck.mutate(undefined);
+    }
+  }, [stale, autoChecked, siteCheck]);
   const [forgetOpen, setForgetOpen] = useState(false);
   const forget = useSave(() => fn("automation", { action: "site_forget", account_id: id }), ["accounts", "events", "needs-count"], "Removed. BEraced no longer keeps this password.");
   const revoke = useSave((approval_id: string) => fn("automation", { action: "revoke", approval_id }), ["approvals"], "Approval withdrawn");
@@ -115,12 +123,12 @@ export default function AccountDetail() {
             </div>
           </section>
 
-          <SiteSection acc={acc} checking={siteCheck.isPending} onCheck={() => siteCheck.mutate(undefined)} onForget={() => setForgetOpen(true)} />
+          <SiteSection acc={acc} checking={siteCheck.isPending} onCheck={() => siteCheck.mutate(undefined)} onForget={() => setForgetOpen(true)} onLetter={() => setLetterOpen(true)} />
           <Dialog open={forgetOpen} onOpenChange={setForgetOpen}>
             <DialogContent>
               <DialogHeader>
                 <DialogTitle>Remove {acc.site_name}?</DialogTitle>
-                <DialogDescription>BEraced deletes its saved password for this account and marks it "Site gone". This can't be undone, but the site no longer exists, so there's nothing left to sign in to.</DialogDescription>
+                <DialogDescription>BEraced deletes its saved password for this account and takes it off your list of accounts to deal with. This can't be undone.</DialogDescription>
               </DialogHeader>
               <p className="text-sm">Then delete it from your own password manager too, so it stops showing up: open <a className="underline" href="https://passwords.google.com" target="_blank" rel="noreferrer">Google Password Manager</a>, search for <strong>{acc.domain}</strong>, and choose Delete.</p>
               <DialogFooter>
@@ -362,38 +370,60 @@ function LetterDialog({ open, onOpenChange, accountId, gas }: { open: boolean; o
   );
 }
 
-/** Does the site still exist? Result of BEraced's last check, with the evidence behind it. */
-function SiteSection({ acc, checking, onCheck, onForget }: { acc: Detail; checking: boolean; onCheck: () => void; onForget: () => void }) {
+/**
+ * Does the site still exist? BEraced's finding in plain words, what it recommends, and buttons
+ * that do it. The technical evidence stays folded away for anyone who wants it.
+ */
+const SITE_ADVICE: Record<SiteCheck["verdict"], { title: string; advice: string; tone: string; remove: boolean; letter: boolean }> = {
+  gone: { title: "This site no longer exists", advice: "There's nothing left to sign in to or delete. Remove it from your list so it stops counting against your security score.", tone: "border-red-200 bg-red-50", remove: true, letter: false },
+  abandoned: { title: "This site looks abandoned", advice: "We recommend removing it from your list. If you're worried about what it still holds about you, send the owner a privacy request first.", tone: "border-amber-200 bg-amber-50", remove: true, letter: true },
+  moved: { title: "This site has moved", advice: "Sign in on the new site to see whether your account is there, then come back and choose what should happen. If you'd rather not, send a privacy request or remove it from your list.", tone: "border-amber-200 bg-amber-50", remove: true, letter: true },
+  insecure: { title: "This site isn't secure", advice: "Don't type your password there. Send a privacy request to have your data deleted, or remove the account from your list if it no longer matters.", tone: "border-amber-200 bg-amber-50", remove: true, letter: true },
+  down: { title: "This site isn't answering", advice: "Nothing to do yet. BEraced checks again tomorrow and tells you if it's gone.", tone: "border-amber-200 bg-amber-50", remove: false, letter: false },
+  up: { title: "The site is working", advice: "Choose below what should happen to this account.", tone: "bg-card", remove: false, letter: false },
+};
+
+function SiteSection({ acc, checking, onCheck, onForget, onLetter }: { acc: Detail; checking: boolean; onCheck: () => void; onForget: () => void; onLetter: () => void }) {
   const c = acc.site_check;
   if (acc.status === "site_gone") {
     return (
       <section className="rounded-lg border bg-card p-4">
-        <h2 className="flex items-center gap-2 font-medium"><Globe className="h-4 w-4" /> Site gone</h2>
-        <p className="mt-1 text-sm text-muted-foreground">{c?.reason} BEraced deleted its saved password. If it still shows in <a className="underline" href="https://passwords.google.com" target="_blank" rel="noreferrer">Google Password Manager</a>, search for {acc.domain} and delete it there.</p>
+        <h2 className="flex items-center gap-2 font-medium"><Globe className="h-4 w-4" /> Removed: the site is gone</h2>
+        <p className="mt-1 text-sm text-muted-foreground">BEraced deleted its saved password for this account. If it still shows in <a className="underline" href="https://passwords.google.com" target="_blank" rel="noreferrer">Google Password Manager</a>, search for {acc.domain} and delete it there too.</p>
       </section>
     );
   }
-  const tone = c?.verdict === "gone" ? "border-red-200 bg-red-50" : c?.verdict === "down" ? "border-amber-200 bg-amber-50" : "bg-card";
+  if (!c || checking) {
+    return (
+      <section className="rounded-lg border bg-card p-4">
+        <h2 className="flex items-center gap-2 font-medium"><Globe className="h-4 w-4" /> Is the site still there?</h2>
+        <p className="mt-1 text-sm text-muted-foreground">{checking ? `Checking ${acc.site_name}… this takes a few seconds.` : `BEraced checks whether ${acc.site_name} still exists before you spend time on it.`}</p>
+        {!checking && <Button className="mt-2" size="sm" variant="outline" onClick={onCheck}>Check now</Button>}
+      </section>
+    );
+  }
+  const s = SITE_ADVICE[c.verdict] ?? SITE_ADVICE.up;
   return (
-    <section className={cn("rounded-lg border p-4", tone)}>
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <h2 className="flex items-center gap-2 font-medium"><Globe className="h-4 w-4" /> {c?.verdict === "gone" ? "This site no longer exists" : c?.verdict === "down" ? "This site isn't answering" : "Is the site still there?"}</h2>
-        <Button size="sm" variant="outline" disabled={checking || acc.site_check_due} onClick={onCheck}>{checking ? "Checking…" : acc.site_check_due ? "Check queued…" : c ? "Check again" : "Check now"}</Button>
+    <section className={cn("rounded-lg border p-4", s.tone)}>
+      <h2 className="flex items-center gap-2 font-medium"><Globe className="h-4 w-4" /> {s.title}</h2>
+      {c.verdict !== "up" && <p className="mt-1 text-sm">{c.reason}</p>}
+      <p className="mt-1 text-sm"><strong>What we recommend:</strong> {s.advice}</p>
+      <div className="mt-3 flex flex-wrap gap-2">
+        {c.verdict === "moved" && c.moved_to && <Button size="sm" asChild><a href={`https://${c.moved_to}`} target="_blank" rel="noreferrer"><ExternalLink className="mr-1 h-4 w-4" /> Open {c.moved_to}</a></Button>}
+        {s.remove && <Button size="sm" variant={c.verdict === "gone" || c.verdict === "abandoned" ? "default" : "outline"} onClick={onForget}>Remove from my list</Button>}
+        {s.letter && <Button size="sm" variant="outline" onClick={onLetter}><FileText className="mr-1 h-4 w-4" /> Send a privacy request</Button>}
       </div>
-      {c ? (
-        <>
-          <p className="mt-1 text-sm">{c.reason}</p>
-          <details className="mt-1 text-xs text-muted-foreground">
-            <summary className="cursor-pointer">How BEraced checked ({format(new Date(c.at), "PPp")})</summary>
-            <ul className="mt-1 space-y-0.5">
-              <li>Address lookup (DNS): {c.dns === "ok" ? "found" : c.dns === "none" ? "no longer exists" : "couldn't tell"}</li>
-              {c.web.map((w) => <li key={w.url}>{w.url}: {w.status ? `answered ${w.status}` : `no answer (${w.error ?? "error"})`}</li>)}
-              <li>Internet Archive's last copy: {c.archive_last ?? "none"}{c.archive_last && <> (<a className="underline" href={`https://web.archive.org/web/*/${acc.domain}`} target="_blank" rel="noreferrer">see it</a>)</>}</li>
-            </ul>
-          </details>
-          {c.verdict === "gone" && <Button className="mt-3" size="sm" variant="destructive" onClick={onForget}>Remove this account and its saved password</Button>}
-        </>
-      ) : <p className="mt-1 text-sm text-muted-foreground">BEraced can check whether {acc.site_name} still exists. Accounts on sites that have closed can simply be removed from your list.</p>}
+      <div className="mt-3 text-xs text-muted-foreground">
+        Checked {format(new Date(c.at), "PP")}. <button className="underline" onClick={onCheck}>Check again</button>
+        <details className="mt-1 inline-block w-full">
+          <summary className="cursor-pointer">Technical details</summary>
+          <ul className="mt-1 space-y-0.5">
+            <li>Address lookup: {c.dns === "ok" ? "found" : c.dns === "none" ? "no longer exists" : "couldn't tell"}</li>
+            {c.web.map((w) => <li key={w.url}>{w.url}: {w.status ? `answered (${w.status})` : "no answer"}</li>)}
+            <li>Internet Archive's last copy: {c.archive_last ?? "none found"}{c.archive_last && <> (<a className="underline" href={`https://web.archive.org/web/*/${acc.domain}`} target="_blank" rel="noreferrer">see it</a>)</>}</li>
+          </ul>
+        </details>
+      </div>
     </section>
   );
 }

@@ -10,7 +10,7 @@ export const STATUS: Record<string, { label: string; tone: string }> = {
   failed: { label: "Failed", tone: "bg-red-100 text-red-900" },
   not_possible: { label: "Not possible", tone: "bg-red-50 text-red-900" },
   ignored: { label: "Ignored", tone: "bg-slate-50 text-slate-500" },
-  site_gone: { label: "Site gone", tone: "bg-slate-50 text-slate-500" },
+  site_gone: { label: "Removed (site gone)", tone: "bg-slate-50 text-slate-500" },
 };
 
 export const ACTIONS: Record<string, { label: string; help: string }> = {
