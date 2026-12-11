@@ -47,7 +47,9 @@ serve(async (req, body) => {
     if (!runnerOk(req)) throw new HttpError(401, "Not allowed");
     const admin = adminClient();
     const id = uuid(body.run_item_id, "run item");
-    const { data: item } = await admin.from("run_items").select("*, accounts(id, site_name, domain, url, username, user_id), recipes(steps, checksum, domain)").eq("id", id).maybeSingle();
+    // recipes!recipe_id: run_items and recipes are linked two ways (recipes.learned_from), so name the link
+    const { data: item, error: itemErr } = await admin.from("run_items").select("*, accounts(id, site_name, domain, url, username, user_id), recipes!recipe_id(steps, checksum, domain)").eq("id", id).maybeSingle();
+    if (itemErr) throw new Error(`Couldn't read the run: ${itemErr.message}`);
     if (!item) throw new HttpError(404, "Run not found");
     // deno-lint-ignore no-explicit-any
     const acc = (item as any).accounts;
