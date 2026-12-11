@@ -114,9 +114,9 @@ Do these in order. Nothing secret goes in the repository or in chat.
 - The site deploys as Worker `deleteme`.
   - Its custom domains `beraced.com`, `www.beraced.com` and the old `deleteme.marketplatformpro.com` are created by `wrangler deploy` (both zones are on Cloudflare).
 - Internal names stay `deleteme` (repository, Workers, Supabase project, cron jobs, Stripe lookup keys) so nothing needs recreating.
-- The runner deploys as Worker `deleteme-runner`. Set its secrets once:
+- The runner deploys as Worker `deleteme-runner`. Set its secret once (type Secret, not Text: a Text variable is removed by the next deploy):
   - `RUNNER_SECRET`: the same value as the function secret.
-  - `SUPABASE_FN_URL`: `https://<ref>.supabase.co/functions/v1`.
+  - `SUPABASE_FN_URL` is in `runner/wrangler.jsonc`.
 - Browser Run on the Workers Paid plan ($5/month) includes 10 browser hours a month, then $0.09 an hour.
 - The runner deploy (`deploy-runner.yml`) runs only when the repository variable `RUNNER_ENABLED` is `true`.
 
