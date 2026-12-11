@@ -3,9 +3,9 @@ import { useQueryClient } from "@tanstack/react-query";
 import { Link, useParams } from "react-router-dom";
 import { toast } from "sonner";
 import { format } from "date-fns";
-import { AlertTriangle, Bot, Globe, Eye, ExternalLink, FileText, Hand, MonitorPlay, Play, Sparkles, Square } from "lucide-react";
+import { AlertTriangle, Bot, CheckCircle2, ChevronRight, Eye, ExternalLink, FileText, Hand, Info, MonitorPlay, Play, Sparkles, Square } from "lucide-react";
 import { PageHeader } from "@/components/AppLayout";
-import { IssueBadges, StatusPill } from "@/components/Badges";
+import { StatusPill } from "@/components/Badges";
 import { RequireTwoStep } from "@/components/RequireTwoStep";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -18,19 +18,20 @@ import { supabase, useRows, useSave } from "@/hooks/useDb";
 import { fn } from "@/integrations/supabase/client";
 import { useAuth } from "@/lib/auth";
 import { useEntitlements } from "@/lib/entitlements";
-import { ACTIONS, DIFFICULTY } from "@/lib/labels";
+import { DIFFICULTY } from "@/lib/labels";
+import { CHOICES, FINISHED, choicesFor, plainError, recommend, type Choice, type Verdict } from "@/lib/accountFlow";
 import { cn } from "@/lib/utils";
 import type { InvRow } from "@/pages/Inventory";
 
-interface Detail extends InvRow {
+interface Detail extends Omit<InvRow, "site_check"> {
   notes: string | null; unattended_ok: boolean; delete_url: string | null; privacy_url: string | null; privacy_email: string | null;
   directory_notes: string | null; grace_period_days: number | null; deactivates_only: boolean; compromised_count: number;
   site_check: SiteCheck | null; site_checked_at: string | null; site_check_due: boolean;
 }
-interface SiteCheck { at: string; dns: string; web: { url: string; ok: boolean; status?: number; error?: string }[]; archive_last: string | null; verdict: "up" | "down" | "gone" | "abandoned" | "moved" | "insecure"; reason: string; moved_to?: string }
+interface SiteCheck { at: string; dns: string; web: { url: string; ok: boolean; status?: number; error?: string }[]; archive_last: string | null; verdict: Verdict; reason: string; moved_to?: string }
 interface RunItem { id: string; action: string; tier: string; mode: string; status: string; current_step: string | null; needs_you_reason: string | null; live_view_url: string | null; error: string | null; queued_at: string }
 interface Approval { id: string; action: string; unattended: boolean; approved_at: string; expires_at: string; used_at: string | null; revoked_at: string | null }
-interface Ev { id: number; kind: string; message: string; created_at: string }
+interface PrivacyReq { id: string; status: string; recipient: string | null; created_at: string; sent_at: string | null; deadline_at: string | null; answered_at: string | null }
 
 const AUTO_FOR: Record<string, string> = { delete: "delete_account", remove_data: "remove_data", keep_secure: "change_password" };
 const WORDS: Record<string, string> = { delete_account: "Delete the account", remove_data: "Remove your personal data", change_password: "Change the password", export_data: "Download your data" };
@@ -42,7 +43,7 @@ export default function AccountDetail() {
   const a = useRows<Detail>(["accounts", id], () => supabase.from("my_accounts").select("*").eq("id", id).single());
   const runs = useRows<RunItem[]>(["run_items", id], () => supabase.from("run_items").select("*").eq("account_id", id).order("queued_at", { ascending: false }).limit(10));
   const approvals = useRows<Approval[]>(["approvals", id], () => supabase.from("approvals").select("*").eq("account_id", id).order("approved_at", { ascending: false }));
-  const events = useRows<Ev[]>(["events", id], () => supabase.from("account_events").select("id,kind,message,created_at").eq("account_id", id).order("created_at", { ascending: false }).limit(50));
+  const requests = useRows<PrivacyReq[]>(["privacy_requests", id], () => supabase.from("privacy_requests").select("id,status,recipient,created_at,sent_at,deadline_at,answered_at").eq("account_id", id).order("created_at", { ascending: false }).limit(1));
   const caps = useRows<{ claude: boolean }>(["automation", "capabilities"], () => fn<{ claude: boolean }>("automation", { action: "capabilities" }).then((data) => ({ data, error: null })));
   const gas = useRows<{ id: string; label: string; gmail_connected_at: string | null }[]>(["google_accounts", "list2"], () => supabase.from("google_accounts").select("id,label,gmail_connected_at"));
   // while a run is going, refresh its status every few seconds (final OK, codes, progress)
@@ -52,7 +53,6 @@ export default function AccountDetail() {
     if (!running) return;
     const t = setInterval(() => {
       qc.invalidateQueries({ queryKey: ["run_items", id] });
-      qc.invalidateQueries({ queryKey: ["events", id] });
       qc.invalidateQueries({ queryKey: ["accounts", id] });
     }, 4000);
     return () => clearInterval(t);
@@ -60,6 +60,9 @@ export default function AccountDetail() {
   const [pw, setPw] = useState<string | null>(null);
   const [approveOpen, setApproveOpen] = useState(false);
   const [letterOpen, setLetterOpen] = useState(false);
+  const [forgetOpen, setForgetOpen] = useState(false);
+  const [picked, setPicked] = useState<Choice | null>(null);
+  const [choosing, setChoosing] = useState(false);
 
   const patch = useSave(async (p: Partial<Detail>) => {
     const { error } = await supabase.from("accounts").update(p).eq("id", id);
@@ -69,14 +72,13 @@ export default function AccountDetail() {
   const start = useSave(async () => {
     const r = await fn<{ ok: boolean; reason?: string }>("automation", { action: "start", account_id: id });
     if (!r.ok) toast.message(r.reason ?? "This needs you first");
-    else toast.success("Started. Watch it below.");
   }, ["run_items", "accounts", "events", "needs-count"]);
   const runAction = useSave((v: { action: string; run_item_id: string }) => fn("automation", v), ["run_items", "accounts", "events", "needs-count"]);
   const resolve = useSave((outcome: string) => fn("automation", { action: "resolve", account_id: id, outcome }), ["accounts", "events", "run_items", "needs-count"], "Saved");
-  // the result shows in the account's "Is the site still there?" box, not in a passing toast
-  const siteCheck = useSave(() => fn<SiteCheck>("automation", { action: "site_check", account_id: id }), ["accounts", "events"]);
+  // the result shows under "What BEraced found", not in a passing toast
+  const siteCheck = useSave(() => fn("automation", { action: "site_check", account_id: id }), ["accounts", "events"]);
   // check once on opening when the site was never checked, or not for 30 days
-  const stale = a.data && !["done", "deactivated", "ignored", "site_gone"].includes(a.data.status)
+  const stale = a.data && !FINISHED.includes(a.data.status)
     && (!a.data.site_checked_at || Date.now() - new Date(a.data.site_checked_at).getTime() > 30 * 86400000);
   const [autoChecked, setAutoChecked] = useState(false);
   useEffect(() => {
@@ -85,118 +87,136 @@ export default function AccountDetail() {
       siteCheck.mutate(undefined);
     }
   }, [stale, autoChecked, siteCheck]);
-  const [forgetOpen, setForgetOpen] = useState(false);
   const forget = useSave(() => fn("automation", { action: "site_forget", account_id: id }), ["accounts", "events", "needs-count"], "Removed. BEraced no longer keeps this password.");
   const revoke = useSave((approval_id: string) => fn("automation", { action: "revoke", approval_id }), ["approvals"], "Approval withdrawn");
 
   if (!a.data) return <p className="text-muted-foreground">Loading…</p>;
   const acc = a.data;
-  const auto = AUTO_FOR[acc.chosen_action];
+  const checking = siteCheck.isPending || (!acc.site_check && Boolean(stale));
+  const active = runs.data?.find((r) => ["queued", "running", "needs_you", "waiting_final_ok"].includes(r.status) && r.tier === "automated");
+  const finished = FINISHED.includes(acc.status) && !choosing;
+  const rec = recommend(acc);
+  const options = choicesFor(acc);
+  // a run in progress decides what's shown; otherwise what the user picked, else the recommendation
+  const runChoice = active ? (Object.entries(AUTO_FOR).find(([, v]) => v === active.action)?.[0] as Choice | undefined) : undefined;
+  const choice: Choice = runChoice ?? (picked && options.includes(picked) ? picked : rec.choice);
+  const auto = AUTO_FOR[choice];
   const byRecipe = auto ? acc.automated_actions.includes(auto) : false;
   // no recipe yet: BEraced's assistant (Claude) finds the way in a run the user watches
   const byClaude = !byRecipe && Boolean(auto) && Boolean(caps.data?.claude);
   const automated = byRecipe || (byClaude && acc.has_password);
-  const active = runs.data?.find((r) => ["queued", "running", "needs_you", "waiting_final_ok"].includes(r.status) && r.tier === "automated");
   const validApproval = approvals.data?.find((p) => p.action === auto && !p.used_at && !p.revoked_at && new Date(p.expires_at) > new Date());
+
+  const pick = (c: Choice) => {
+    setPicked(c);
+    // remember the plan so lists, schedules and the robot use it too
+    if (AUTO_FOR[c] && (acc.chosen_action !== c || FINISHED.includes(acc.status))) patch.mutate({ chosen_action: c, status: acc.status === "new" || FINISHED.includes(acc.status) ? "reviewed" : acc.status });
+  };
 
   return (
     <div>
-      <PageHeader title={acc.site_name} subtitle={<>{acc.domain}{acc.username ? ` · ${acc.username}` : ""} · <StatusPill status={acc.status} />{acc.status_reason ? ` ${acc.status_reason}` : ""}</>}
+      <PageHeader title={acc.site_name} subtitle={<>{acc.domain}{acc.username ? ` · ${acc.username}` : ""} · <StatusPill status={acc.status} /></>}
         actions={<Button variant="outline" asChild><Link to="/accounts">All accounts</Link></Button>} />
 
       <div className="grid gap-4 lg:grid-cols-3">
         <div className="space-y-4 lg:col-span-2">
-          <section className="rounded-lg border bg-card p-4">
-            <h2 className="font-medium">Security</h2>
-            <div className="mt-2"><IssueBadges a={acc} /></div>
-            <ul className="mt-2 space-y-1 text-sm text-muted-foreground">
-              {acc.compromised && <li>This password appears {acc.compromised_count.toLocaleString()} times in known data leaks. Attackers try leaked passwords first.</li>}
-              {acc.reused_count > 0 && <li>The same password is used on {acc.reused_count} other account(s). <Link className="underline" to="/accounts?issue=reused">See them</Link>.</li>}
-              {acc.weak && <li>The password is short or easy to guess.</li>}
-              {acc.breaches?.map((b) => <li key={b}>Your email for this site was in the <strong>{b}</strong> breach.</li>)}
-            </ul>
-            <div className="mt-3">
-              {mfa === "aal2" ? (
-                pw ? <div className="flex items-center gap-2"><code className="rounded bg-muted px-2 py-1">{pw}</code><Button size="sm" variant="ghost" onClick={() => setPw(null)}>Hide</Button></div>
-                  : acc.has_password && <Button size="sm" variant="outline" onClick={() => reveal.mutate(undefined)}><Eye className="mr-1 h-4 w-4" /> Show saved password (logged)</Button>
-              ) : <span className="text-xs text-muted-foreground">Turn on two-step sign-in to view or change the saved password.</span>}
-            </div>
-          </section>
-
-          <SiteSection acc={acc} checking={siteCheck.isPending} onCheck={() => siteCheck.mutate(undefined)} onForget={() => setForgetOpen(true)} onLetter={() => setLetterOpen(true)} />
-          <Dialog open={forgetOpen} onOpenChange={setForgetOpen}>
-            <DialogContent>
-              <DialogHeader>
-                <DialogTitle>Remove {acc.site_name}?</DialogTitle>
-                <DialogDescription>BEraced deletes its saved password for this account and takes it off your list of accounts to deal with. This can't be undone.</DialogDescription>
-              </DialogHeader>
-              <p className="text-sm">Then delete it from your own password manager too, so it stops showing up: open <a className="underline" href="https://passwords.google.com" target="_blank" rel="noreferrer">Google Password Manager</a>, search for <strong>{acc.domain}</strong>, and choose Delete.</p>
-              <DialogFooter>
-                <Button variant="outline" onClick={() => setForgetOpen(false)}>Cancel</Button>
-                <Button variant="destructive" disabled={forget.isPending} onClick={() => forget.mutate(undefined, { onSuccess: () => setForgetOpen(false) })}>Remove from BEraced</Button>
-              </DialogFooter>
-            </DialogContent>
-          </Dialog>
+          <Found acc={acc} checking={checking} onCheck={() => siteCheck.mutate(undefined)} lastRun={runs.data?.find((r) => !["queued", "running", "needs_you", "waiting_final_ok"].includes(r.status))}
+            request={requests.data?.[0]}
+            password={mfa === "aal2" ? (
+              pw ? <div className="flex items-center gap-2"><code className="rounded bg-muted px-2 py-1">{pw}</code><Button size="sm" variant="ghost" onClick={() => setPw(null)}>Hide</Button></div>
+                : acc.has_password && <Button size="sm" variant="outline" onClick={() => reveal.mutate(undefined)}><Eye className="mr-1 h-4 w-4" /> Show saved password (logged)</Button>
+            ) : acc.has_password && <span className="text-xs text-muted-foreground">Turn on two-step sign-in to see the saved password.</span>} />
 
           <section className="rounded-lg border bg-card p-4">
-            <h2 className="font-medium">What should happen to this account?</h2>
-            <div className="mt-3 grid gap-2 md:grid-cols-2">
-              {Object.entries(ACTIONS).filter(([k]) => k !== "undecided").map(([k, v]) => (
-                <button key={k} onClick={() => patch.mutate({ chosen_action: k, status: k === "ignore" ? "ignored" : acc.status === "new" || acc.status === "ignored" ? "reviewed" : acc.status })}
-                  className={cn("rounded-md border p-3 text-left text-sm hover:bg-muted/40", acc.chosen_action === k && "border-primary ring-1 ring-primary")}>
-                  <div className="font-medium">{v.label}</div><div className="text-muted-foreground">{v.help}</div>
-                </button>
-              ))}
-            </div>
-          </section>
-
-          {auto && (
-            <section className="rounded-lg border bg-card p-4">
-              <h2 className="font-medium">How BEraced will do it</h2>
-              <PlanSteps action={acc.chosen_action} acc={acc} automated={automated} />
-              {automated ? (
-                <div className="mt-4 space-y-3">
-                  <div className="flex items-center gap-2 text-sm"><Bot className="h-4 w-4 shrink-0 text-primary" />
-                    {byRecipe ? "BEraced can do this automatically in a browser you can watch."
-                      : "BEraced's assistant will sign in and find the way on this site, in a browser you watch. It stops for your OK before any final delete or remove button, and asks you for sign-in codes."}
-                    {!ent.has("automation_runs") && <Link to="/billing" className="underline">Automated runs aren't in your plan.</Link>}</div>
-                  {validApproval ? (
-                    <div className="rounded-md bg-emerald-50 p-3 text-sm">
-                      Approved {format(new Date(validApproval.approved_at), "PP")}{validApproval.unattended ? ", may run without you" : ", you watch the run"}, until {format(new Date(validApproval.expires_at), "PP")}.
-                      <button className="ml-2 underline" onClick={() => revoke.mutate(validApproval.id)}>Withdraw</button>
-                    </div>
-                  ) : (
-                    <Button onClick={() => setApproveOpen(true)} variant={auto === "delete_account" ? "destructive" : "default"}>Review and approve: {WORDS[auto]} on {acc.site_name}</Button>
-                  )}
-                  {validApproval && !active && (
-                    <RequireTwoStep what="use your saved password">
-                      <Button onClick={() => start.mutate(undefined)} disabled={start.isPending}><MonitorPlay className="mr-1 h-4 w-4" /> Start now and watch</Button>
-                    </RequireTwoStep>
-                  )}
-                  {active && <LiveRun r={active} site={acc.site_name} onAction={(action) => runAction.mutate({ action, run_item_id: active.id })} />}
-                  {byClaude && !active && <p className="text-xs text-muted-foreground">The first time BEraced does a site, you watch. When it works, BEraced remembers the steps for next time.</p>}
-                </div>
-              ) : (
-                <>
-                  {byClaude && !acc.has_password && (
-                    <p className="mt-3 text-sm text-muted-foreground"><Bot className="mr-1 inline h-4 w-4" />BEraced's assistant could do this for you once this account's password is saved. <Link to="/import" className="underline">Import your passwords</Link>.</p>
-                  )}
-                  <Assisted acc={acc} canAsk={Boolean(caps.data?.claude)} onResolve={(o) => resolve.mutate(o)} />
-                </>
-              )}
-              <div className="mt-4 border-t pt-3 text-sm">
-                <button className="inline-flex items-center gap-1 underline" onClick={() => setLetterOpen(true)}><FileText className="h-4 w-4" /> Send a privacy law request instead</button>
-                <span className="text-muted-foreground"> (for sites with no delete option, or that ignore you)</span>
+            <h2 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">2. What to do next</h2>
+            {finished ? (
+              <div className="mt-2 text-sm">
+                <p className="font-medium"><CheckCircle2 className="mr-1 inline h-4 w-4 text-emerald-600" />{FINISHED_WORDS[acc.status]}</p>
+                {acc.status === "site_gone" && <p className="mt-1 text-muted-foreground">If it still shows in <a className="underline" href="https://passwords.google.com" target="_blank" rel="noreferrer">Google Password Manager</a>, search for {acc.domain} and delete it there too.</p>}
+                {acc.status !== "site_gone" && <button className="mt-2 underline" onClick={() => setChoosing(true)}>Change your mind</button>}
               </div>
-            </section>
-          )}
+            ) : checking && !active ? (
+              <p className="mt-2 text-sm text-muted-foreground">Waiting for the site check, so the advice fits.</p>
+            ) : (
+              <>
+                <div className="mt-2">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <h3 className="text-lg font-semibold">{CHOICES[choice].label}</h3>
+                    {!runChoice && choice === rec.choice && <span className={cn("rounded-full px-2 py-0.5 text-xs", rec.mine ? "bg-slate-100 text-slate-700" : "bg-primary/10 text-primary")}>{rec.mine ? "Your choice" : "Recommended"}</span>}
+                  </div>
+                  <p className="mt-1 text-sm text-muted-foreground">{!runChoice && choice === rec.choice && !rec.mine ? rec.why : CHOICES[choice].help}</p>
+                </div>
 
-          <section className="rounded-lg border bg-card p-4">
-            <h2 className="font-medium">History</h2>
-            <ul className="mt-2 space-y-2 text-sm">
-              {events.data?.map((e) => <li key={e.id} className="flex gap-3"><span className="w-36 shrink-0 text-muted-foreground">{format(new Date(e.created_at), "PP p")}</span><span>{e.message}</span></li>)}
-              {!events.data?.length && <li className="text-muted-foreground">Nothing yet.</li>}
-            </ul>
+                <div className="mt-4">
+                  {auto ? (
+                    <>
+                      <PlanSteps action={choice} acc={acc} automated={automated} />
+                      {automated ? (
+                        <div className="mt-4 space-y-3">
+                          <div className="flex items-start gap-2 text-sm"><Bot className="mt-0.5 h-4 w-4 shrink-0 text-primary" />
+                            <span>{byRecipe ? "BEraced can do this for you in a browser you can watch."
+                              : "BEraced's assistant will sign in and find the way, in a browser you watch. It stops for your OK before any final delete or remove button, and asks you for sign-in codes."}
+                              {!ent.has("automation_runs") && <> <Link to="/billing" className="underline">Automated runs aren't in your plan.</Link></>}</span></div>
+                          {active ? <LiveRun r={active} site={acc.site_name} onAction={(action) => runAction.mutate({ action, run_item_id: active.id })} />
+                            : validApproval ? (
+                              <div className="space-y-2">
+                                <RequireTwoStep what="use your saved password">
+                                  <Button onClick={() => start.mutate(undefined)} disabled={start.isPending}><MonitorPlay className="mr-1 h-4 w-4" /> Start now and watch</Button>
+                                </RequireTwoStep>
+                                <p className="text-xs text-muted-foreground">You approved this on {format(new Date(validApproval.approved_at), "PP")}{validApproval.unattended ? " and let it run without you" : ""}, until {format(new Date(validApproval.expires_at), "PP")}. <button className="underline" onClick={() => revoke.mutate(validApproval.id)}>Withdraw</button></p>
+                              </div>
+                            ) : (
+                              <Button onClick={() => setApproveOpen(true)} variant={auto === "delete_account" ? "destructive" : "default"}>Review and approve</Button>
+                            )}
+                          {byClaude && !active && <p className="text-xs text-muted-foreground">The first time BEraced does a site, you watch. When it works, BEraced remembers the steps for next time.</p>}
+                        </div>
+                      ) : (
+                        <>
+                          {byClaude && !acc.has_password && (
+                            <p className="mt-3 text-sm text-muted-foreground"><Bot className="mr-1 inline h-4 w-4" />BEraced's assistant could do this for you once this account's password is saved. <Link to="/import" className="underline">Import your passwords</Link>.</p>
+                          )}
+                          <Assisted acc={acc} canAsk={Boolean(caps.data?.claude)} onResolve={(o) => resolve.mutate(o)} />
+                        </>
+                      )}
+                    </>
+                  ) : choice === "privacy" ? (
+                    <div className="space-y-2 text-sm">
+                      <p>BEraced writes the letter under the privacy law where you live. You check it and send it from your own email; BEraced then watches for the reply and the legal deadline.</p>
+                      <Button onClick={() => setLetterOpen(true)}><FileText className="mr-1 h-4 w-4" /> Write the request</Button>
+                    </div>
+                  ) : choice === "remove" ? (
+                    <div className="space-y-2 text-sm">
+                      <p>BEraced deletes its saved password and stops counting this account in your security score.</p>
+                      <Button onClick={() => setForgetOpen(true)}>Remove {acc.site_name} from my list</Button>
+                    </div>
+                  ) : choice === "open_moved" ? (
+                    <div className="space-y-2 text-sm">
+                      <Button asChild><a href={`https://${acc.site_check?.moved_to ?? acc.domain}`} target="_blank" rel="noreferrer"><ExternalLink className="mr-1 h-4 w-4" /> Open {acc.site_check?.moved_to ?? acc.domain}</a></Button>
+                      <p className="text-muted-foreground">If your account is there, change its password or delete it on the new site. If it isn't, remove this one from your list.</p>
+                    </div>
+                  ) : choice === "ignore" ? (
+                    <Button variant="outline" onClick={() => patch.mutate({ chosen_action: "ignore", status: "ignored" }, { onSuccess: () => { setPicked(null); setChoosing(false); } })}>Leave {acc.site_name} as it is</Button>
+                  ) : (
+                    <p className="text-sm text-muted-foreground">You'll see the answer here and in your notifications.</p>
+                  )}
+                </div>
+
+                {!active && options.length > 1 && (
+                  <details className="mt-5 border-t pt-3 text-sm" key={choice}>
+                    <summary className="cursor-pointer font-medium text-primary">Do something else instead</summary>
+                    <div className="mt-2 grid gap-2">
+                      {options.filter((c) => c !== choice).map((c) => (
+                        <button key={c} onClick={() => pick(c)} className="flex items-start justify-between gap-3 rounded-md border p-3 text-left hover:bg-muted/40">
+                          <span><span className="font-medium">{CHOICES[c].label}</span>{c === rec.choice && !rec.mine && <span className="ml-2 text-xs text-primary">Recommended</span>}
+                            <span className="block text-muted-foreground">{CHOICES[c].help}</span></span>
+                          <ChevronRight className="mt-0.5 h-4 w-4 shrink-0 text-muted-foreground" />
+                        </button>
+                      ))}
+                    </div>
+                  </details>
+                )}
+              </>
+            )}
           </section>
         </div>
 
@@ -204,14 +224,14 @@ export default function AccountDetail() {
           <section className="rounded-lg border bg-card p-4 text-sm">
             <h2 className="font-medium">About this site</h2>
             <dl className="mt-2 space-y-1">
-              <div><dt className="inline text-muted-foreground">Deletion: </dt><dd className="inline">{acc.difficulty ? DIFFICULTY[acc.difficulty] : "Unknown"}</dd></div>
+              <div><dt className="inline text-muted-foreground">Deleting an account here: </dt><dd className="inline">{acc.difficulty ? DIFFICULTY[acc.difficulty] : "Unknown"}</dd></div>
               {acc.grace_period_days && <div><dt className="inline text-muted-foreground">Can be undone for: </dt><dd className="inline">{acc.grace_period_days} days after deleting</dd></div>}
               {acc.deactivates_only && <div className="text-amber-800">This site only deactivates accounts; a privacy request may be needed for full deletion.</div>}
-              {acc.last_used_at && <div><dt className="inline text-muted-foreground">Last activity seen: </dt><dd className="inline">{format(new Date(acc.last_used_at), "PP")}</dd></div>}
+              {acc.last_used_at && <div><dt className="inline text-muted-foreground">You last used it: </dt><dd className="inline">{format(new Date(acc.last_used_at), "PP")}</dd></div>}
             </dl>
             {acc.delete_url && <a href={acc.delete_url} target="_blank" rel="noreferrer" className="mt-2 inline-flex items-center gap-1 text-primary underline">Site's delete page <ExternalLink className="h-3 w-3" /></a>}
           </section>
-          {acc.chosen_action === "remove_data" && automated && (
+          {choice === "remove_data" && automated && (
             <section className="rounded-lg border bg-card p-4 text-sm">
               <label className="flex items-center justify-between gap-2"><span>Scheduled runs may remove data here without me</span>
                 <Switch checked={acc.unattended_ok} onCheckedChange={(v) => patch.mutate({ unattended_ok: v })} /></label>
@@ -221,18 +241,111 @@ export default function AccountDetail() {
             <Label>Notes</Label>
             <Textarea defaultValue={acc.notes ?? ""} onBlur={(e) => e.target.value !== (acc.notes ?? "") && patch.mutate({ notes: e.target.value })} rows={4} />
           </section>
-          {runs.data?.some((r) => r.error) && (
-            <section className="rounded-lg border bg-card p-4 text-sm">
-              <h2 className="font-medium">Earlier runs</h2>
-              <ul className="mt-2 space-y-1">{runs.data.filter((r) => r.error).map((r) => <li key={r.id}>{format(new Date(r.queued_at), "PP")}: {r.error}</li>)}</ul>
-            </section>
-          )}
         </aside>
       </div>
 
+      <Dialog open={forgetOpen} onOpenChange={setForgetOpen}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Remove {acc.site_name}?</DialogTitle>
+            <DialogDescription>BEraced deletes its saved password for this account and takes it off your list of accounts to deal with. This can't be undone.</DialogDescription>
+          </DialogHeader>
+          <p className="text-sm">Then delete it from your own password manager too, so it stops showing up: open <a className="underline" href="https://passwords.google.com" target="_blank" rel="noreferrer">Google Password Manager</a>, search for <strong>{acc.domain}</strong>, and choose Delete.</p>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setForgetOpen(false)}>Cancel</Button>
+            <Button variant="destructive" disabled={forget.isPending} onClick={() => forget.mutate(undefined, { onSuccess: () => { setForgetOpen(false); setPicked(null); } })}>Remove from BEraced</Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
       {auto && <ApproveDialog open={approveOpen} onOpenChange={setApproveOpen} acc={acc} action={auto} canUnattended={auto !== "delete_account" || ent.has("unattended_deletions")} />}
       <LetterDialog open={letterOpen} onOpenChange={setLetterOpen} accountId={acc.id} gas={(gas.data ?? []).filter((g) => g.gmail_connected_at)} />
     </div>
+  );
+}
+
+const FINISHED_WORDS: Record<string, string> = {
+  done: "Finished. Nothing more to do.",
+  deactivated: "The account is deactivated. Nothing more to do unless you want it fully deleted.",
+  ignored: "You chose to leave this account as it is.",
+  site_gone: "Removed from your list. BEraced deleted its saved password.",
+};
+
+const SITE_WORDS: Record<Verdict, { text: string; tone: Tone }> = {
+  up: { text: "The site is working.", tone: "ok" },
+  gone: { text: "The site no longer exists.", tone: "bad" },
+  abandoned: { text: "The site looks abandoned.", tone: "warn" },
+  moved: { text: "The site has moved.", tone: "warn" },
+  insecure: { text: "The site isn't secure.", tone: "warn" },
+  down: { text: "The site isn't answering right now.", tone: "warn" },
+};
+
+type Tone = "ok" | "warn" | "bad" | "info";
+function Line({ tone, children }: { tone: Tone; children: React.ReactNode }) {
+  const Icon = tone === "ok" ? CheckCircle2 : tone === "info" ? Info : AlertTriangle;
+  return (
+    <li className="flex gap-2">
+      <Icon className={cn("mt-0.5 h-4 w-4 shrink-0", tone === "ok" ? "text-emerald-600" : tone === "bad" ? "text-red-600" : tone === "warn" ? "text-amber-600" : "text-muted-foreground")} />
+      <div className="min-w-0 flex-1">{children}</div>
+    </li>
+  );
+}
+
+/** Step 1: the results of BEraced's checks and of anything already tried, in plain words. */
+function Found({ acc, checking, onCheck, lastRun, request, password }: { acc: Detail; checking: boolean; onCheck: () => void; lastRun?: RunItem; request?: PrivacyReq; password: React.ReactNode }) {
+  const c = acc.site_check;
+  const site = c ? SITE_WORDS[c.verdict] ?? SITE_WORDS.up : null;
+  const pwOk = acc.has_password && !acc.compromised && !acc.reused_count && !acc.weak;
+  return (
+    <section className="rounded-lg border bg-card p-4">
+      <h2 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">1. What BEraced found</h2>
+      <p className="mt-1 text-xs text-muted-foreground">The latest results of BEraced's checks on this account.</p>
+      <ul className="mt-3 space-y-3 text-sm">
+        <Line tone={checking ? "info" : site?.tone ?? "info"}>
+          {checking ? <span>Checking whether {acc.site_name} still exists… this takes a few seconds.</span>
+            : c && site ? (
+              <>
+                <span className="font-medium">{site.text}</span>{c.verdict !== "up" && <span> {c.reason}</span>}
+                <div className="mt-0.5 text-xs text-muted-foreground">
+                  Checked {format(new Date(c.at), "PP")}. <button className="underline" onClick={onCheck}>Check again</button>
+                  <details className="mt-1">
+                    <summary className="cursor-pointer">How BEraced checked</summary>
+                    <ul className="mt-1 space-y-0.5">
+                      <li>Address lookup: {c.dns === "ok" ? "found" : c.dns === "none" ? "no longer exists" : "couldn't tell"}</li>
+                      {c.web.map((w) => <li key={w.url}>{w.url}: {w.status ? `answered (${w.status})` : "no answer"}</li>)}
+                      <li>Internet Archive's last copy: {c.archive_last ?? "none found"}{c.archive_last && <> (<a className="underline" href={`https://web.archive.org/web/*/${acc.domain}`} target="_blank" rel="noreferrer">see it</a>)</>}</li>
+                    </ul>
+                  </details>
+                </div>
+              </>
+            ) : <span>Not checked yet. <button className="underline" onClick={onCheck}>Check now</button></span>}
+        </Line>
+
+        {!acc.has_password && <Line tone="info">BEraced has no saved password for this account.</Line>}
+        {acc.compromised && <Line tone="bad"><span className="font-medium">The password has leaked.</span> It appears {acc.compromised_count.toLocaleString()} times in known data leaks, and attackers try leaked passwords first.</Line>}
+        {acc.reused_count > 0 && <Line tone="warn"><span className="font-medium">The password is reused</span> on {acc.reused_count} other account{acc.reused_count === 1 ? "" : "s"}. <Link className="underline" to="/accounts?issue=reused">See them</Link></Line>}
+        {acc.weak && <Line tone="warn"><span className="font-medium">The password is weak:</span> short or easy to guess.</Line>}
+        {pwOk && <Line tone="ok">No problems with the saved password.</Line>}
+        {acc.breaches?.map((b) => <Line key={b} tone="warn">Your email for this site was in the <strong>{b}</strong> data breach.</Line>)}
+
+        {lastRun && (
+          <Line tone={lastRun.status === "done" ? "ok" : lastRun.status === "stopped" ? "info" : "bad"}>
+            <span className="font-medium">Last attempt ({format(new Date(lastRun.queued_at), "PP")}):</span>{" "}
+            {lastRun.status === "done" ? `${WORDS[lastRun.action] ?? "The run"} finished.` : lastRun.status === "stopped" ? "Stopped before it finished." : plainError(lastRun.error)}
+          </Line>
+        )}
+        {request && (
+          <Line tone={request.answered_at ? "ok" : "info"}>
+            <span className="font-medium">Privacy request:</span>{" "}
+            {request.answered_at ? `answered ${format(new Date(request.answered_at), "PP")}.`
+              : request.sent_at ? `sent ${format(new Date(request.sent_at), "PP")}${request.deadline_at ? `; they must answer by ${format(new Date(request.deadline_at), "PP")}` : ""}.`
+              : `written ${format(new Date(request.created_at), "PP")}, not sent yet.`}{" "}
+            <Link className="underline" to="/requests">Open requests</Link>
+          </Line>
+        )}
+      </ul>
+      {password && <div className="mt-3">{password}</div>}
+      <div className="mt-3 border-t pt-2 text-xs text-muted-foreground"><Link className="underline" to="/activity">Full activity log</Link></div>
+    </section>
   );
 }
 
@@ -370,60 +483,3 @@ function LetterDialog({ open, onOpenChange, accountId, gas }: { open: boolean; o
   );
 }
 
-/**
- * Does the site still exist? BEraced's finding in plain words, what it recommends, and buttons
- * that do it. The technical evidence stays folded away for anyone who wants it.
- */
-const SITE_ADVICE: Record<SiteCheck["verdict"], { title: string; advice: string; tone: string; remove: boolean; letter: boolean }> = {
-  gone: { title: "This site no longer exists", advice: "There's nothing left to sign in to or delete. Remove it from your list so it stops counting against your security score.", tone: "border-red-200 bg-red-50", remove: true, letter: false },
-  abandoned: { title: "This site looks abandoned", advice: "We recommend removing it from your list. If you're worried about what it still holds about you, send the owner a privacy request first.", tone: "border-amber-200 bg-amber-50", remove: true, letter: true },
-  moved: { title: "This site has moved", advice: "Sign in on the new site to see whether your account is there, then come back and choose what should happen. If you'd rather not, send a privacy request or remove it from your list.", tone: "border-amber-200 bg-amber-50", remove: true, letter: true },
-  insecure: { title: "This site isn't secure", advice: "Don't type your password there. Send a privacy request to have your data deleted, or remove the account from your list if it no longer matters.", tone: "border-amber-200 bg-amber-50", remove: true, letter: true },
-  down: { title: "This site isn't answering", advice: "Nothing to do yet. BEraced checks again tomorrow and tells you if it's gone.", tone: "border-amber-200 bg-amber-50", remove: false, letter: false },
-  up: { title: "The site is working", advice: "Choose below what should happen to this account.", tone: "bg-card", remove: false, letter: false },
-};
-
-function SiteSection({ acc, checking, onCheck, onForget, onLetter }: { acc: Detail; checking: boolean; onCheck: () => void; onForget: () => void; onLetter: () => void }) {
-  const c = acc.site_check;
-  if (acc.status === "site_gone") {
-    return (
-      <section className="rounded-lg border bg-card p-4">
-        <h2 className="flex items-center gap-2 font-medium"><Globe className="h-4 w-4" /> Removed: the site is gone</h2>
-        <p className="mt-1 text-sm text-muted-foreground">BEraced deleted its saved password for this account. If it still shows in <a className="underline" href="https://passwords.google.com" target="_blank" rel="noreferrer">Google Password Manager</a>, search for {acc.domain} and delete it there too.</p>
-      </section>
-    );
-  }
-  if (!c || checking) {
-    return (
-      <section className="rounded-lg border bg-card p-4">
-        <h2 className="flex items-center gap-2 font-medium"><Globe className="h-4 w-4" /> Is the site still there?</h2>
-        <p className="mt-1 text-sm text-muted-foreground">{checking ? `Checking ${acc.site_name}… this takes a few seconds.` : `BEraced checks whether ${acc.site_name} still exists before you spend time on it.`}</p>
-        {!checking && <Button className="mt-2" size="sm" variant="outline" onClick={onCheck}>Check now</Button>}
-      </section>
-    );
-  }
-  const s = SITE_ADVICE[c.verdict] ?? SITE_ADVICE.up;
-  return (
-    <section className={cn("rounded-lg border p-4", s.tone)}>
-      <h2 className="flex items-center gap-2 font-medium"><Globe className="h-4 w-4" /> {s.title}</h2>
-      {c.verdict !== "up" && <p className="mt-1 text-sm">{c.reason}</p>}
-      <p className="mt-1 text-sm"><strong>What we recommend:</strong> {s.advice}</p>
-      <div className="mt-3 flex flex-wrap gap-2">
-        {c.verdict === "moved" && c.moved_to && <Button size="sm" asChild><a href={`https://${c.moved_to}`} target="_blank" rel="noreferrer"><ExternalLink className="mr-1 h-4 w-4" /> Open {c.moved_to}</a></Button>}
-        {s.remove && <Button size="sm" variant={c.verdict === "gone" || c.verdict === "abandoned" ? "default" : "outline"} onClick={onForget}>Remove from my list</Button>}
-        {s.letter && <Button size="sm" variant="outline" onClick={onLetter}><FileText className="mr-1 h-4 w-4" /> Send a privacy request</Button>}
-      </div>
-      <div className="mt-3 text-xs text-muted-foreground">
-        Checked {format(new Date(c.at), "PP")}. <button className="underline" onClick={onCheck}>Check again</button>
-        <details className="mt-1 inline-block w-full">
-          <summary className="cursor-pointer">Technical details</summary>
-          <ul className="mt-1 space-y-0.5">
-            <li>Address lookup: {c.dns === "ok" ? "found" : c.dns === "none" ? "no longer exists" : "couldn't tell"}</li>
-            {c.web.map((w) => <li key={w.url}>{w.url}: {w.status ? `answered (${w.status})` : "no answer"}</li>)}
-            <li>Internet Archive's last copy: {c.archive_last ?? "none found"}{c.archive_last && <> (<a className="underline" href={`https://web.archive.org/web/*/${acc.domain}`} target="_blank" rel="noreferrer">see it</a>)</>}</li>
-          </ul>
-        </details>
-      </div>
-    </section>
-  );
-}
