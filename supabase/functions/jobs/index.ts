@@ -13,6 +13,7 @@ import { startSignInCheck } from "../_shared/automation.ts";
 import type { SupabaseClient } from "npm:@supabase/supabase-js@2";
 
 const TICK_BUDGET_MS = 120_000;
+const SIGN_IN_CHECKS_PAUSED = true;
 
 // Days between scheduled security scans allowed by the plan (password_checks limit).
 async function scanTooSoon(admin: SupabaseClient, userId: string, lastRunAt: string | null): Promise<boolean> {
@@ -81,6 +82,8 @@ async function siteChecks(admin: SupabaseClient, t0: number): Promise<number> {
 // Sign-in checks the user queued ("Let BEraced check all my accounts"): a few per tick, spaced a
 // minute apart, after the account's site check (a gone or insecure site isn't signed in to).
 async function signInChecks(admin: SupabaseClient): Promise<number> {
+  // Paused by Tim (2026-12-12) while a Pause button and cost controls are built. Queued accounts stay queued.
+  if (SIGN_IN_CHECKS_PAUSED) return 0;
   const { data: due } = await admin.from("accounts").select("id, user_id, site_check, site_check_due").eq("sign_in_check_due", true).order("updated_at").limit(10);
   let n = 0;
   for (const a of due ?? []) {
