@@ -47,7 +47,7 @@ export default function Welcome() {
           </div>
         )}
         <p className="text-xs text-muted-foreground">Plain-language summaries, not legal advice. You can change your location in Settings.</p>
-        <Button className="w-full" onClick={() => done.mutate(undefined, { onSuccess: () => nav("/google-accounts?first=1") })}>Got it: connect my first Google account</Button>
+        <Button className="w-full" onClick={() => done.mutate(undefined, { onSuccess: () => nav("/email-accounts?first=1") })}>Got it: add my first email account</Button>
       </div>
     </AuthShell>
   );

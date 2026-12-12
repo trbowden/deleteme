@@ -3,9 +3,7 @@
 // Needs GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET (Google Cloud project, OAuth web client).
 import type { SupabaseClient } from "npm:@supabase/supabase-js@2";
 import { decryptFor, encryptFor, userKeys } from "./vault.ts";
-import { registrableDomain, siteNameFor } from "./sites.ts";
-import { logEvent } from "./events.ts";
-import type { JobResult } from "./jobs.ts";
+import { addSender, type Senders } from "./senders.ts";
 
 export const GMAIL_SCOPES = [
   "openid",
@@ -62,18 +60,14 @@ async function gmail<T>(token: string, path: string, init: RequestInit = {}): Pr
   return res.json();
 }
 
-// Senders that are mail services, not the sites people sign up to.
-const SKIP = new Set(["gmail.com", "google.com", "googlemail.com", "yahoo.com", "outlook.com", "hotmail.com", "icloud.com", "me.com",
-  "aol.com", "proton.me", "protonmail.com", "mailchimp.com", "mcsv.net", "sendgrid.net", "amazonses.com", "mailgun.org", "sparkpostmail.com",
-  "constantcontact.com", "rsgsv.net", "list-manage.com", "exacttarget.com", "marketo.org", "hubspotemail.net", "zendesk.com", "intercom-mail.com"]);
-
-const SIGNUP_QUERY = 'newer_than:10y (subject:(welcome OR "verify your email" OR "confirm your email" OR "confirm your account" OR "activate your account" OR "account created" OR "thanks for signing up" OR "thank you for registering" OR "your new account"))';
-const RECEIPT_QUERY = 'newer_than:2y (subject:(receipt OR "your order" OR invoice OR "payment received" OR "subscription" OR "renewal"))';
+export const SIGNUP_QUERY = 'newer_than:10y (subject:(welcome OR "verify your email" OR "confirm your email" OR "confirm your account" OR "activate your account" OR "account created" OR "thanks for signing up" OR "thank you for registering" OR "your new account"))';
+export const RECEIPT_QUERY = 'newer_than:2y (subject:(receipt OR "your order" OR invoice OR "payment received" OR "subscription" OR "renewal"))';
 
 interface MsgMeta { id: string; payload?: { headers?: { name: string; value: string }[] }; internalDate?: string }
 
-async function senders(token: string, q: string, max: number): Promise<Map<string, { last: number; subjects: string[] }>> {
-  const out = new Map<string, { last: number; subjects: string[] }>();
+/** Senders of the Gmail messages matching a search (see mailbox.ts for the rest of discovery). */
+export async function gmailSenders(token: string, q: string, max: number): Promise<Senders> {
+  const out: Senders = new Map();
   let pageToken: string | undefined;
   let seen = 0;
   while (seen < max) {
@@ -87,13 +81,7 @@ async function senders(token: string, q: string, max: number): Promise<Map<strin
         if (!m) continue;
         const from = m.payload?.headers?.find((h) => h.name.toLowerCase() === "from")?.value ?? "";
         const subject = m.payload?.headers?.find((h) => h.name.toLowerCase() === "subject")?.value ?? "";
-        const addr = /<([^>]+)>/.exec(from)?.[1] ?? from;
-        const domain = registrableDomain(addr.split("@")[1] ?? "");
-        if (!domain || SKIP.has(domain)) continue;
-        const cur = out.get(domain) ?? { last: 0, subjects: [] };
-        cur.last = Math.max(cur.last, Number(m.internalDate ?? 0));
-        if (cur.subjects.length < 3) cur.subjects.push(subject.slice(0, 120));
-        out.set(domain, cur);
+        addSender(out, from, subject, Number(m.internalDate ?? 0));
       }
     }
     seen += ids.length;
@@ -101,55 +89,6 @@ async function senders(token: string, q: string, max: number): Promise<Map<strin
     if (!pageToken) break;
   }
   return out;
-}
-
-export async function gmailDiscovery(admin: SupabaseClient, userId: string): Promise<JobResult> {
-  const { data: on } = await admin.rpc("has_feature", { p_user: userId, p_feature: "gmail_discovery" });
-  if (!on) return { status: "done", summary: {}, report: "Finding accounts in Gmail isn't part of your plan or is switched off." };
-  const { data: gas } = await admin.from("google_accounts").select("id, label, email").eq("user_id", userId).not("gmail_connected_at", "is", null);
-  if (!gas?.length) return { status: "done", summary: {}, report: "No Gmail is connected." };
-  let found = 0;
-  let paid = 0;
-  for (const ga of gas) {
-    const token = await accessToken(admin, userId, ga.id);
-    if (!token) continue;
-    const signups = await senders(token, SIGNUP_QUERY, 1500);
-    const receipts = await senders(token, RECEIPT_QUERY, 800);
-    const { data: existing } = await admin.from("accounts").select("id, domain").eq("user_id", userId);
-    const known = new Map((existing ?? []).map((a) => [a.domain, a.id as string]));
-    const { data: lim } = await admin.rpc("feature_limit", { p_user: userId, p_feature: "inventory_items" });
-    let room = lim == null ? Infinity : Number(lim) - (existing?.length ?? 0);
-    for (const [domain, info] of signups) {
-      let id = known.get(domain);
-      if (!id) {
-        if (room <= 0) break;
-        const { data: row } = await admin.from("accounts").insert({
-          user_id: userId, site_name: siteNameFor(domain), domain, url: `https://${domain}`, username: ga.email ?? "",
-          last_used_at: info.last ? new Date(info.last).toISOString() : null,
-          notes: `Found in Gmail (${ga.label}): "${info.subjects[0] ?? ""}"`,
-        }).select("id").single();
-        if (!row) continue;
-        id = row.id as string;
-        known.set(domain, id);
-        room--;
-        found++;
-      }
-      await admin.from("account_sources").upsert({ account_id: id, google_account_id: ga.id, user_id: userId, source: "gmail" }, { onConflict: "account_id,google_account_id", ignoreDuplicates: true });
-    }
-    for (const [domain, info] of receipts) {
-      const id = known.get(domain);
-      if (!id) continue;
-      paid++;
-      await admin.from("account_events").insert({
-        user_id: userId, account_id: id, kind: "payment_seen",
-        message: `Receipts or subscription emails found (latest ${new Date(info.last).toDateString()}). Cancel any subscription and remove saved cards before deleting.`,
-        data: { subjects: info.subjects },
-      });
-    }
-    await admin.from("google_accounts").update({ gmail_last_scan_at: new Date().toISOString() }).eq("id", ga.id);
-  }
-  await logEvent(admin, userId, null, "gmail_discovery", `Gmail scan found ${found} new account(s); ${paid} account(s) show receipts or subscriptions`);
-  return { status: "done", summary: { found, paid }, report: `Found ${found} new account(s) in Gmail; ${paid} with receipts or subscriptions.` };
 }
 
 /** Creates a Gmail draft (never sends). */

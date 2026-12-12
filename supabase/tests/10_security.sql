@@ -233,3 +233,29 @@ begin
   end if;
   delete from public.accounts where id = aid;
 end $$;
+
+-- email accounts: provider and IMAP host checked; sign-in check controls can't be changed by the user directly
+do $$
+declare gid uuid;
+begin
+  select id into gid from public.google_accounts where user_id = '00000000-0000-0000-0000-00000000000a' limit 1;
+  update public.google_accounts set provider = 'yahoo', imap_host = 'imap.mail.yahoo.com' where id = gid;
+  begin
+    update public.google_accounts set provider = 'myspace' where id = gid;
+    raise exception 'bad provider accepted';
+  exception when check_violation then null;
+  end;
+  begin
+    update public.google_accounts set imap_host = 'imap.example.com; drop' where id = gid;
+    raise exception 'bad imap host accepted';
+  exception when check_violation then null;
+  end;
+  update public.google_accounts set provider = 'google', imap_host = null where id = gid;
+  set local role authenticated;
+  perform set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000a', true);
+  update public.profiles set sign_in_checks_paused = true, full_name = 'Checker' where id = '00000000-0000-0000-0000-00000000000a';
+  reset role;
+  if (select sign_in_checks_paused or full_name is distinct from 'Checker' from public.profiles where id = '00000000-0000-0000-0000-00000000000a') then
+    raise exception 'a user could change sign-in check controls (or lost their own edit)';
+  end if;
+end $$;

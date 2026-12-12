@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
-  AgentError, hostAllowed, isRiskyText, looksPersonal, recipeFromTrace, toAction, workDomain,
+  AGENT_TOOLS, AgentError, hostAllowed, isRiskyText, looksPersonal, recipeFromTrace, toAction, workDomain,
   type Observation, type TraceEntry,
 } from "@shared/browser-agent.ts";
 
@@ -129,5 +129,19 @@ describe("sign-in check runs", () => {
     expect(workDomain("analyticbridge.com", { verdict: "moved", moved_to: "www.techtarget.com" })).toBe("techtarget.com");
     expect(workDomain("analyticbridge.com", { verdict: "moved", moved_to: "techtarget.com" }, false)).toBe("analyticbridge.com");
     expect(workDomain("analyticbridge.com", { verdict: "up" })).toBe("analyticbridge.com");
+  });
+});
+
+describe("tool schemas", () => {
+  it("use only what strict tool schemas accept (no minimum or maximum on numbers)", () => {
+    const bad: string[] = [];
+    const walk = (o: unknown, path: string) => {
+      if (!o || typeof o !== "object") return;
+      const r = o as Record<string, unknown>;
+      if ((r.type === "integer" || r.type === "number") && ("minimum" in r || "maximum" in r)) bad.push(path);
+      for (const [k, v] of Object.entries(r)) walk(v, `${path}.${k}`);
+    };
+    AGENT_TOOLS.forEach((t) => walk(t.input_schema, t.name));
+    expect(bad).toEqual([]);
   });
 });

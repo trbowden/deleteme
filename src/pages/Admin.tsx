@@ -190,6 +190,8 @@ function ClaudeAdmin() {
   start.setHours(0, 0, 0, 0);
   const usage = useRows<{ status: string; ai_turns: number; ai_input_tokens: number; ai_output_tokens: number }[]>(["run_items", "claude-usage"], () =>
     supabase.from("run_items").select("status, ai_turns, ai_input_tokens, ai_output_tokens").eq("mode", "claude").gte("queued_at", start.toISOString()));
+  const failed = useRows<{ id: string; action: string; error: string | null; queued_at: string }[]>(["run_items", "claude-failed"], () =>
+    supabase.from("run_items").select("id, action, error, queued_at").eq("mode", "claude").eq("status", "failed").gte("queued_at", start.toISOString()).order("queued_at", { ascending: false }).limit(200));
   const save = useSave(async (value: string) => {
     const { error } = await supabase.from("app_settings").upsert({ key: "ai_runs", value, updated_at: new Date().toISOString() });
     if (error) throw error;
@@ -201,7 +203,7 @@ function ClaudeAdmin() {
   return (
     <section className="mb-4 rounded-lg border bg-card p-4 text-sm">
       <h3 className="font-medium">BEraced's assistant (Claude)</h3>
-      <p className="mt-1 text-muted-foreground">On sites without a recipe, Claude signs in and finds the way in a run the user watches, stopping for their OK before any irreversible click. Each success is saved below as a recipe ("learned by Claude"). Needs the ANTHROPIC_API_KEY function secret.</p>
+      <p className="mt-1 text-muted-foreground">On sites without a recipe, Claude signs in and finds the way in a run the user watches, stopping for their OK before any irreversible click. Each success is saved below as a recipe ("learned by Claude"). Sign-in checks also use Claude: they run unwatched, a few every five minutes, and change nothing. Off stops every Claude run, including queued sign-in checks (the queue is kept). Needs the ANTHROPIC_API_KEY function secret.</p>
       <div className="mt-3 flex flex-wrap items-center gap-3">
         <Label>Who can start Claude runs</Label>
         <Select value={setting.data?.value ?? "users"} onValueChange={(v) => save.mutate(v)}>
@@ -214,6 +216,18 @@ function ClaudeAdmin() {
         </Select>
       </div>
       <p className="mt-3">This month: {rows.length} Claude runs ({rows.filter((r) => r.status === "done").length} finished), {rows.reduce((n, r) => n + r.ai_turns, 0)} steps, about ${cost.toFixed(2)} in Claude usage.</p>
+      {(failed.data?.length ?? 0) > 0 && (() => {
+        const byError = new Map<string, number>();
+        for (const r of failed.data ?? []) byError.set(r.error ?? "No reason given", (byError.get(r.error ?? "No reason given") ?? 0) + 1);
+        return (
+          <div className="mt-3">
+            <div className="font-medium">Why runs failed this month</div>
+            <ul className="mt-1 space-y-1">
+              {[...byError.entries()].sort((a, b) => b[1] - a[1]).slice(0, 8).map(([e, n]) => <li key={e}><span className="font-medium">{n}×</span> <span className="text-muted-foreground">{e}</span></li>)}
+            </ul>
+          </div>
+        );
+      })()}
     </section>
   );
 }

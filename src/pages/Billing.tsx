@@ -102,7 +102,7 @@ export default function Billing() {
             {s.stripe_customer_id && <Button variant="outline" onClick={portal} disabled={busy === "portal"}>Invoices, card and cancelling</Button>}
           </div>
           <div className="mt-4 grid gap-3 sm:grid-cols-3">
-            <Stat label="Google accounts" value={usage.data?.google_accounts ?? "–"} sub={`of ${lim("google_accounts")}`} />
+            <Stat label="Email accounts" value={usage.data?.google_accounts ?? "–"} sub={`of ${lim("google_accounts")}`} />
             <Stat label="Accounts tracked" value={usage.data?.inventory_items?.toLocaleString() ?? "–"} sub={`of ${lim("inventory_items")}`} />
             <Stat label="Automated runs this month" value={usage.data?.automation_runs ?? "–"} sub={`of ${lim("automation_runs")}`} />
           </div>

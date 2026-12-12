@@ -1,17 +1,15 @@
-import { useEffect, useMemo, useState } from "react";
-import { useQueryClient } from "@tanstack/react-query";
+import { useMemo, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { toast } from "sonner";
 import { Bot, Globe, Search } from "lucide-react";
 import { PageHeader } from "@/components/AppLayout";
-import { RequireTwoStep } from "@/components/RequireTwoStep";
+import { WorkInProgress } from "@/components/WorkInProgress";
 import { IssueBadges, StatusPill } from "@/components/Badges";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { supabase, useRows, useSave } from "@/hooks/useDb";
-import { fn } from "@/integrations/supabase/client";
 import { ACTIONS, DIFFICULTY, STATUS } from "@/lib/labels";
 import { maskUsername } from "@shared/sites.ts";
 
@@ -56,23 +54,6 @@ export default function Inventory() {
     }).sort((a, b) => (a.status === "needs_you" ? -1 : 0) - (b.status === "needs_you" ? -1 : 0) || risk(b) - risk(a) || a.site_name.localeCompare(b.site_name));
   }, [rows.data, q, params]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const checkSites = useSave(async () => {
-    const r = await fn<{ queued: number }>("automation", { action: "site_check_all" });
-    toast.success(`Checking ${r.queued} sites. Progress shows above the list.`);
-  }, ["accounts"]);
-  const checkSignIns = useSave(async () => {
-    const r = await fn<{ queued: number }>("automation", { action: "check_all" });
-    toast.success(r.queued ? `BEraced will sign in to ${r.queued} account${r.queued === 1 ? "" : "s"}, a few every five minutes. Progress shows above the list.` : "Every account with a saved password has already been checked.");
-  }, ["accounts"]);
-  const signingIn = (rows.data ?? []).filter((a) => a.sign_in_check_due).length;
-  const checking = (rows.data ?? []).filter((a) => a.site_check_due).length + signingIn;
-  // refresh while the background check works through the list
-  const qc = useQueryClient();
-  useEffect(() => {
-    if (!checking) return;
-    const t = setInterval(() => qc.invalidateQueries({ queryKey: ["accounts", "inventory"] }), 20000);
-    return () => clearInterval(t);
-  }, [checking, qc]);
   const problems = (rows.data ?? []).filter((a) => a.site_check && a.site_check.verdict !== "up" && a.status !== "site_gone").length;
   const bulk = useSave(async (patch: Record<string, unknown>) => {
     const ids = [...selected];
@@ -89,24 +70,18 @@ export default function Inventory() {
 
   return (
     <div>
-      <PageHeader title="Accounts" subtitle="Every login from your Google accounts, riskiest first. Choose what should happen to each one; nothing is deleted until you confirm that site."
-        actions={<div className="flex flex-wrap gap-2">
-          <Button variant="outline" disabled={checkSites.isPending} onClick={() => checkSites.mutate(undefined)}><Globe className="mr-1 h-4 w-4" /> Find sites that no longer exist</Button>
-          <RequireTwoStep what="let BEraced sign in with your saved passwords">
-            <Button disabled={checkSignIns.isPending} onClick={() => checkSignIns.mutate(undefined)}><Bot className="mr-1 h-4 w-4" /> Let BEraced check what it can do</Button>
-          </RequireTwoStep>
-        </div>} />
-      {(checking > 0 || problems > 0) && (
+      <PageHeader title="Accounts" subtitle="Every login from your email accounts and password files, riskiest first. Choose what should happen to each one; nothing is deleted until you confirm that site."
+        actions={<Button variant="outline" asChild><Link to="/">Run checks from the Dashboard</Link></Button>} />
+      <WorkInProgress variant="compact" />
+      {problems > 0 && (
         <div className="mb-3 flex flex-wrap items-center gap-2 rounded-lg border bg-amber-50 p-3 text-sm">
           <Globe className="h-4 w-4" />
-          {checking - signingIn > 0 && <span>Checking which sites still exist: {checking - signingIn} to go (a few minutes per 50). You can leave this page.</span>}
-          {signingIn > 0 && <span>BEraced is signing in to your accounts to see what it can do: {signingIn} to go (a few every five minutes). It changes nothing. You can leave this page.</span>}
-          {problems > 0 && <span>{problems} account{problems === 1 ? " is" : "s are"} on sites that are gone, abandoned, moved or not secure. <button className="underline" onClick={() => setF("site", "problem")}>Show them</button></span>}
+          <span>{problems} account{problems === 1 ? " is" : "s are"} on sites that are gone, abandoned, moved or not secure. <button className="underline" onClick={() => setF("site", "problem")}>Show them</button></span>
         </div>
       )}
       <div className="mb-3 flex flex-wrap gap-2">
         <div className="relative"><Search className="absolute left-2 top-2.5 h-4 w-4 text-muted-foreground" /><Input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search site or username" className="w-56 pl-8" /></div>
-        <Filter label="Google account" value={f("ga")} onChange={(v) => setF("ga", v)} options={(gas.data ?? []).map((g) => [g.id, g.label])} />
+        <Filter label="Email account" value={f("ga")} onChange={(v) => setF("ga", v)} options={(gas.data ?? []).map((g) => [g.id, g.label])} />
         <Filter label="Issue" value={f("issue")} onChange={(v) => setF("issue", v)} options={[["any", "Any issue"], ["compromised", "Leaked"], ["reused", "Reused"], ["weak", "Weak"], ["breached", "In a breach"]]} />
         <Filter label="Site" value={f("site")} onChange={(v) => setF("site", v)} options={SITE_FILTER} />
         <Filter label="Status" value={f("status")} onChange={(v) => setF("status", v)} options={Object.entries(STATUS).map(([k, v]) => [k, v.label])} />

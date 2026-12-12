@@ -30,5 +30,5 @@ export const JOBS: Record<string, { label: string; help: string }> = {
   import_reminder: { label: "Import reminder", help: "Reminds you to export a fresh password file from each Google account." },
   action_queue: { label: "Action queue", help: "Works through accounts you queued: automated steps for sites you approved, guided steps for the rest." },
   deadline_check: { label: "Deadline check", help: "Watches privacy request deadlines and tells you when one passes." },
-  gmail_discovery: { label: "Find accounts in Gmail", help: "Looks through sign-up and receipt emails for accounts you never saved a password for." },
+  gmail_discovery: { label: "Find accounts in your email", help: "Looks through sign-up and receipt emails in your connected mailboxes for accounts you never saved a password for." },
 };

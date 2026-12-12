@@ -1,15 +1,21 @@
-// Gmail connection and privacy request letters.
+// Mailbox connections (Gmail, Outlook, IMAP) and privacy request letters. ("google" is the function's
+// old name; google_accounts rows are the user's email accounts, with a provider.)
 //   POST oauth_return   { code, state, error? }        Google's return, passed on by the page /oauth/google -> { result }
-//   POST connect        { google_account_id }          -> { url } to Google's consent screen
+//   POST oauth_return_microsoft { code, state, error? } Microsoft's return, from /oauth/microsoft -> { result }
+//   POST connect        { google_account_id }          -> { url } to Google's or Microsoft's consent screen
+//   POST connect_imap   { google_account_id, app_password }  Yahoo, AOL, iCloud, other: checks and saves the app password (aal2)
 //   POST disconnect     { google_account_id }
-//   POST discover       {}                             -> Gmail account discovery now
+//   POST discover       {}                             -> find accounts in every connected mailbox now
 //   POST letter_preview { account_id, law? }           -> { subject, body, recipient, law }
 //   POST letter_create  { account_id, law?, recipient?, subject?, body? }  -> privacy_requests row
 //   POST letter_draft   { request_id, google_account_id }  -> Gmail draft (never sent automatically)
 //   POST letter_status  { request_id, status: 'sent'|'answered'|'closed' }
 //   POST letter_followup{ request_id }                 -> a follow-up letter as a new draft request
 import { adminClient, corsFor, HttpError, requireUser, uuid } from "../_shared/auth.ts";
-import { accessToken, createDraft, GMAIL_SCOPES, gmailDiscovery, storeRefreshToken } from "../_shared/gmail.ts";
+import { accessToken, createDraft, GMAIL_SCOPES, storeRefreshToken } from "../_shared/gmail.ts";
+import { disconnectMailbox, imapHostFor, IMAP_PROVIDERS, mailDiscovery, MS_SCOPES, storeSecret, type Provider } from "../_shared/mailbox.ts";
+import { imapHostOk } from "../_shared/imap.ts";
+import { imapLoginOk } from "../_shared/imap-net.ts";
 import { letter, lawFor, type Law } from "../_shared/letters.ts";
 import { hmacHex } from "../_shared/automation.ts";
 import { logEvent } from "../_shared/events.ts";
@@ -18,6 +24,7 @@ const appOrigin = () => (Deno.env.get("APP_ORIGIN") ?? "https://beraced.com").sp
 // Google sends people back to BEraced's own address (/oauth/google), so its consent screen can show the app's
 // name once beraced.com is verified. That page hands code and state to the action oauth_return below.
 const redirectUri = () => `${appOrigin()}/oauth/google`;
+const msRedirectUri = () => `${appOrigin()}/oauth/microsoft`;
 const stateSecret = () => {
   const s = Deno.env.get("OAUTH_STATE_SECRET");
   if (!s) throw new HttpError(500, "Gmail connection isn't set up yet (OAUTH_STATE_SECRET missing)");
@@ -75,15 +82,59 @@ async function finishOAuth(p: URLSearchParams): Promise<string> {
   return back("gmail=connected");
 }
 
+/** Finishes Microsoft's return (Outlook, Hotmail, Live, Microsoft 365). */
+async function finishMicrosoft(p: URLSearchParams): Promise<string> {
+  const st = await readState(p.get("state") ?? "");
+  if (!st) return "gmail=expired";
+  if (p.get("error")) return "gmail=declined";
+  const res = await fetch("https://login.microsoftonline.com/common/oauth2/v2.0/token", {
+    method: "POST",
+    headers: { "Content-Type": "application/x-www-form-urlencoded" },
+    body: new URLSearchParams({
+      code: p.get("code") ?? "", client_id: Deno.env.get("MICROSOFT_CLIENT_ID") ?? "", client_secret: Deno.env.get("MICROSOFT_CLIENT_SECRET") ?? "",
+      redirect_uri: msRedirectUri(), grant_type: "authorization_code", scope: MS_SCOPES.join(" "),
+    }),
+  });
+  const tok = await res.json().catch(() => ({}));
+  if (!res.ok || !tok.refresh_token) {
+    console.error("microsoft token exchange", res.status, tok?.error, tok?.error_description);
+    return "gmail=failed";
+  }
+  const admin = adminClient();
+  const me = await (await fetch("https://graph.microsoft.com/v1.0/me?$select=mail,userPrincipalName", { headers: { Authorization: `Bearer ${tok.access_token}` } })).json().catch(() => ({}));
+  const addr = String(me.mail ?? me.userPrincipalName ?? "").toLowerCase();
+  const { data: mb } = await admin.from("google_accounts").select("id, email, label").eq("id", st.g).eq("user_id", st.u).maybeSingle();
+  if (!mb) return "gmail=failed";
+  if (mb.email && addr && mb.email.toLowerCase() !== addr) return `gmail=wrong_account&email=${encodeURIComponent(addr)}`;
+  if (!mb.email && addr) {
+    const { data: other } = await admin.from("google_accounts").select("id").eq("user_id", st.u).eq("email", addr).neq("id", mb.id).maybeSingle();
+    if (other) return `gmail=duplicate&email=${encodeURIComponent(addr)}`;
+    await admin.from("google_accounts").update({ email: addr }).eq("id", mb.id);
+  }
+  await storeSecret(admin, st.u, mb.id, tok.refresh_token, String(tok.scope ?? ""));
+  await logEvent(admin, st.u, null, "gmail_connected", `Connected Outlook mail for ${mb.label}`);
+  return "gmail=connected";
+}
+
 async function handle(req: Request, body: Record<string, unknown>): Promise<unknown> {
   const caller = await requireUser(req);
   const { admin, user } = caller;
   const action = String(body.action ?? "");
 
   if (action === "connect") {
-    const gaId = uuid(body.google_account_id, "Google account");
-    const { data: ga } = await caller.db.from("google_accounts").select("id, email").eq("id", gaId).maybeSingle();
-    if (!ga) throw new HttpError(404, "Google account not found");
+    const gaId = uuid(body.google_account_id, "email account");
+    const { data: ga } = await caller.db.from("google_accounts").select("id, email, provider").eq("id", gaId).maybeSingle();
+    if (!ga) throw new HttpError(404, "Email account not found");
+    if (ga.provider === "microsoft") {
+      if (!Deno.env.get("MICROSOFT_CLIENT_ID")) throw new HttpError(500, "Outlook connection isn't set up yet");
+      const q = new URLSearchParams({
+        client_id: Deno.env.get("MICROSOFT_CLIENT_ID")!, redirect_uri: msRedirectUri(), response_type: "code", response_mode: "query",
+        scope: MS_SCOPES.join(" "), prompt: "select_account", state: await signState({ u: user.id, g: gaId, t: Date.now() }),
+        ...(ga.email ? { login_hint: ga.email } : {}),
+      });
+      return { url: `https://login.microsoftonline.com/common/oauth2/v2.0/authorize?${q}` };
+    }
+    if (ga.provider !== "google") throw new HttpError(400, "This mailbox connects with an app password");
     if (!Deno.env.get("GOOGLE_CLIENT_ID")) throw new HttpError(500, "Gmail connection isn't set up yet");
     const q = new URLSearchParams({
       client_id: Deno.env.get("GOOGLE_CLIENT_ID")!,
@@ -99,18 +150,43 @@ async function handle(req: Request, body: Record<string, unknown>): Promise<unkn
     return { url: `https://accounts.google.com/o/oauth2/v2/auth?${q}` };
   }
 
-  if (action === "disconnect") {
-    const gaId = uuid(body.google_account_id, "Google account");
-    const { data: ga } = await caller.db.from("google_accounts").select("id").eq("id", gaId).maybeSingle();
-    if (!ga) throw new HttpError(404, "Google account not found");
-    const token = await accessToken(admin, user.id, gaId);
-    if (token) await fetch(`https://oauth2.googleapis.com/revoke?token=${token}`, { method: "POST" });
-    await admin.from("google_tokens").delete().eq("google_account_id", gaId);
-    await admin.from("google_accounts").update({ gmail_connected_at: null }).eq("id", gaId);
+  if (action === "connect_imap") {
+    // an app password is a password: two-step sign-in, checked against the mail server before it's saved
+    await requireUser(req, { aal2: true });
+    const gaId = uuid(body.google_account_id, "email account");
+    const pass = typeof body.app_password === "string" ? body.app_password.replace(/\s+/g, "") : "";
+    if (pass.length < 8 || pass.length > 200) throw new HttpError(400, "Paste the app password your email provider created");
+    const { data: ga } = await caller.db.from("google_accounts").select("id, email, label, provider, imap_host").eq("id", gaId).maybeSingle();
+    if (!ga) throw new HttpError(404, "Email account not found");
+    if (!IMAP_PROVIDERS.includes(ga.provider as Provider)) throw new HttpError(400, "This mailbox connects by signing in, not with an app password");
+    if (!ga.email) throw new HttpError(400, "Add the email address first");
+    const host = imapHostFor(ga.provider, ga.imap_host);
+    if (!imapHostOk(host)) throw new HttpError(400, "Enter your mail server's address (for example imap.example.com)");
+    let ok: boolean;
+    try {
+      ok = await imapLoginOk(host, ga.email, pass);
+    } catch (e) {
+      throw new HttpError(502, `Couldn't reach ${host}: ${(e as Error).message}`);
+    }
+    if (!ok) throw new HttpError(400, "The mail server refused that address and app password. Check both and try again.");
+    await storeSecret(admin, user.id, gaId, pass, "imap");
+    await logEvent(admin, user.id, null, "gmail_connected", `Connected the mailbox for ${ga.label}`);
     return { ok: true };
   }
 
-  if (action === "discover") return await gmailDiscovery(admin, user.id);
+  if (action === "disconnect") {
+    const gaId = uuid(body.google_account_id, "email account");
+    const { data: ga } = await caller.db.from("google_accounts").select("id, provider").eq("id", gaId).maybeSingle();
+    if (!ga) throw new HttpError(404, "Email account not found");
+    if (ga.provider === "google") {
+      const token = await accessToken(admin, user.id, gaId);
+      if (token) await fetch(`https://oauth2.googleapis.com/revoke?token=${token}`, { method: "POST" });
+    }
+    await disconnectMailbox(admin, gaId);
+    return { ok: true };
+  }
+
+  if (action === "discover") return await mailDiscovery(admin, user.id);
 
   if (action === "letter_preview" || action === "letter_create") {
     const accountId = uuid(body.account_id, "account");
@@ -138,6 +214,8 @@ async function handle(req: Request, body: Record<string, unknown>): Promise<unkn
     const gaId = uuid(body.google_account_id, "Google account");
     const { data: r } = await caller.db.from("privacy_requests").select("*").eq("id", id).maybeSingle();
     if (!r) throw new HttpError(404, "Request not found");
+    const { data: own } = await caller.db.from("google_accounts").select("provider").eq("id", gaId).maybeSingle();
+    if (own?.provider !== "google") throw new HttpError(400, "Drafts can be saved in Gmail only");
     const token = await accessToken(admin, user.id, gaId);
     if (!token) throw new HttpError(400, "Connect Gmail for that Google account first");
     const { data: ga } = await admin.from("google_accounts").select("email").eq("id", gaId).maybeSingle();
@@ -190,13 +268,13 @@ Deno.serve(async (req) => {
   if (req.method !== "POST") return new Response("Method not allowed", { status: 405 });
   try {
     const body = await req.json().catch(() => ({}));
-    if (body.action === "oauth_return") {
-      // From /oauth/google. No sign-in needed: the signed state says whose Google account this is.
+    if (body.action === "oauth_return" || body.action === "oauth_return_microsoft") {
+      // From /oauth/google or /oauth/microsoft. No sign-in needed: the signed state says whose mailbox this is.
       let result: string;
       try {
         const p = new URLSearchParams();
         for (const k of ["code", "state", "error"]) if (typeof body[k] === "string") p.set(k, body[k] as string);
-        result = await finishOAuth(p);
+        result = body.action === "oauth_return" ? await finishOAuth(p) : await finishMicrosoft(p);
       } catch (e) {
         console.error("gmail callback", e);
         result = "gmail=failed";

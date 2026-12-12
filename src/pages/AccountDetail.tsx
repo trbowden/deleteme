@@ -46,7 +46,7 @@ export default function AccountDetail() {
   const approvals = useRows<Approval[]>(["approvals", id], () => supabase.from("approvals").select("*").eq("account_id", id).order("approved_at", { ascending: false }));
   const requests = useRows<PrivacyReq[]>(["privacy_requests", id], () => supabase.from("privacy_requests").select("id,status,recipient,created_at,sent_at,deadline_at,answered_at").eq("account_id", id).order("created_at", { ascending: false }).limit(1));
   const caps = useRows<{ claude: boolean }>(["automation", "capabilities"], () => fn<{ claude: boolean }>("automation", { action: "capabilities" }).then((data) => ({ data, error: null })));
-  const gas = useRows<{ id: string; label: string; gmail_connected_at: string | null }[]>(["google_accounts", "list2"], () => supabase.from("google_accounts").select("id,label,gmail_connected_at"));
+  const gas = useRows<{ id: string; label: string; gmail_connected_at: string | null; provider: string }[]>(["google_accounts", "list2"], () => supabase.from("google_accounts").select("id,label,gmail_connected_at,provider"));
   // while a run is going, refresh its status every few seconds (final OK, codes, progress)
   const qc = useQueryClient();
   const running = runs.data?.some((r) => ["queued", "running", "needs_you", "waiting_final_ok"].includes(r.status));
@@ -278,7 +278,7 @@ export default function AccountDetail() {
         </DialogContent>
       </Dialog>
       {auto && <ApproveDialog open={approveOpen} onOpenChange={setApproveOpen} acc={acc} action={auto} canUnattended={auto !== "delete_account" || ent.has("unattended_deletions")} />}
-      <LetterDialog open={letterOpen} onOpenChange={setLetterOpen} accountId={acc.id} gas={(gas.data ?? []).filter((g) => g.gmail_connected_at)} />
+      <LetterDialog open={letterOpen} onOpenChange={setLetterOpen} accountId={acc.id} gas={(gas.data ?? []).filter((g) => g.gmail_connected_at && g.provider === "google")} />
     </div>
   );
 }

@@ -22,7 +22,7 @@ export default function Landing() {
       </section>
       <section className="mx-auto grid max-w-6xl gap-4 px-4 md:grid-cols-4">
         {[
-          { icon: ListChecks, t: "One list of every account", d: "From all your Google accounts, with leaked, reused and weak passwords flagged." },
+          { icon: ListChecks, t: "One list of every account", d: "From all your email accounts and password managers, with leaked, reused and weak passwords flagged." },
           { icon: ShieldAlert, t: "Watched on your schedule", d: "Daily, weekly or monthly checks, at the times you choose, with alerts when something changes." },
           { icon: Trash2, t: "Deleted for you, with your OK", d: "Automated where a site allows it, guided steps or a legal request letter where it doesn't." },
           { icon: Lock, t: "Your passwords stay sealed", d: "Encrypted with a key of your own, used only on the site they belong to, and every use is logged." },
