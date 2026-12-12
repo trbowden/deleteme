@@ -17,7 +17,7 @@ interface Req {
   sent_at: string | null; deadline_at: string | null; answered_at: string | null; followup_count: number; created_at: string;
   accounts: { site_name: string; domain: string } | null;
 }
-interface GA { id: string; label: string; email: string | null; gmail_connected_at: string | null }
+interface GA { id: string; label: string; email: string | null; gmail_connected_at: string | null; provider: string }
 
 const RSTATUS: Record<string, { label: string; tone: string }> = {
   draft: { label: "Draft", tone: "bg-slate-100 text-slate-800" },
@@ -44,7 +44,7 @@ export default function Requests() {
   const [open, setOpen] = useState<Req | null>(null);
   const reqs = useRows<Req[]>(["privacy_requests"], () =>
     supabase.from("privacy_requests").select("*, accounts(site_name, domain)").order("created_at", { ascending: false }));
-  const gas = useRows<GA[]>(["google_accounts"], () => supabase.from("google_accounts").select("id,label,email,gmail_connected_at").order("created_at"));
+  const gas = useRows<GA[]>(["google_accounts"], () => supabase.from("google_accounts").select("id,label,email,gmail_connected_at,provider").order("created_at"));
   const rows = (reqs.data ?? []).filter((r) => filter === "all" || (filter === "open" ? !["answered", "closed"].includes(r.status) : r.status === filter));
   const overdue = (reqs.data ?? []).filter((r) => r.status === "overdue").length;
 
@@ -95,7 +95,7 @@ export default function Requests() {
 }
 
 function RequestDialog({ r, gas, onClose }: { r: Req; gas: GA[]; onClose: () => void }) {
-  const connected = gas.filter((g) => g.gmail_connected_at);
+  const connected = gas.filter((g) => g.gmail_connected_at && g.provider === "google");
   const [ga, setGa] = useState(connected[0]?.id ?? "");
   const act = useSave((b: Record<string, unknown>) => fn("google", b), ["privacy_requests", "accounts", "my_accounts"]);
   const draft = () => act.mutate({ action: "letter_draft", request_id: r.id, google_account_id: ga }, {
@@ -132,7 +132,7 @@ function RequestDialog({ r, gas, onClose }: { r: Req; gas: GA[]; onClose: () => 
                 <Button onClick={draft} disabled={!ga || !r.recipient || act.isPending}><Mail className="mr-1 h-4 w-4" />Save as Gmail draft</Button>
               </div>
             ) : (
-              <p className="text-muted-foreground">Connect Gmail on <Link className="underline" to="/google-accounts">Google accounts</Link> to save this as a draft, or copy it into your own email.</p>
+              <p className="text-muted-foreground">Connect Gmail on <Link className="underline" to="/email-accounts">Email accounts</Link> to save this as a draft, or copy it into your own email.</p>
             )}
             <div className="flex flex-wrap gap-2">
               <Button variant="outline" size="sm" onClick={copy}><Copy className="mr-1 h-4 w-4" />Copy letter</Button>

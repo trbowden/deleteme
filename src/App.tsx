@@ -9,7 +9,7 @@ import { SignIn, SignUp, CheckEmail, AuthCallback, ForgotPassword, ResetPassword
 import TwoStep from "@/pages/TwoStep";
 import Welcome from "@/pages/Welcome";
 import Dashboard from "@/pages/Dashboard";
-import GoogleAccounts from "@/pages/GoogleAccounts";
+import EmailAccounts from "@/pages/EmailAccounts";
 import Import from "@/pages/Import";
 import Inventory from "@/pages/Inventory";
 import AccountDetail from "@/pages/AccountDetail";
@@ -60,12 +60,14 @@ export default function App() {
             <Route path="/forgot-password" element={<ForgotPassword />} />
             <Route path="/reset-password" element={<ResetPassword />} />
             <Route path="/oauth/google" element={<OAuthGoogle />} />
+            <Route path="/oauth/microsoft" element={<OAuthGoogle provider="microsoft" />} />
             <Route path="/terms" element={<Legal page="terms" />} />
             <Route path="/privacy" element={<Legal page="privacy" />} />
             <Route path="/welcome" element={<Gate><Welcome /></Gate>} />
             <Route element={<Gate><AppLayout /></Gate>}>
               <Route path="/dashboard" element={<Dashboard />} />
-              <Route path="/google-accounts" element={<GoogleAccounts />} />
+              <Route path="/email-accounts" element={<EmailAccounts />} />
+              <Route path="/google-accounts" element={<KeepQuery to="/email-accounts" />} />
               <Route path="/import" element={<Import />} />
               <Route path="/accounts" element={<Inventory />} />
               <Route path="/accounts/:id" element={<AccountDetail />} />
@@ -85,4 +87,10 @@ export default function App() {
       </AuthProvider>
     </QueryClientProvider>
   );
+}
+
+/** Old links (and Google's return page) used /google-accounts: keep their ?query on the new page. */
+function KeepQuery({ to }: { to: string }) {
+  const { search } = useLocation();
+  return <Navigate to={`${to}${search}`} replace />;
 }

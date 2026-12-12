@@ -7,7 +7,7 @@ import { notify } from "./notify.ts";
 import { securityScore } from "./score.ts";
 import { logEvent } from "./events.ts";
 import { queueAutomation } from "./automation.ts";
-import { gmailDiscovery } from "./gmail.ts";
+import { mailDiscovery } from "./mailbox.ts";
 
 export type JobType = "security_scan" | "import_reminder" | "action_queue" | "deadline_check" | "gmail_discovery";
 
@@ -164,7 +164,7 @@ export async function runJob(
         r = await actionQueue(admin, userId, schedule, runId);
         break;
       case "gmail_discovery":
-        r = await gmailDiscovery(admin, userId);
+        r = await mailDiscovery(admin, userId);
         break;
       default:
         r = { status: "failed", summary: {}, report: `Unknown job ${jobType}` };

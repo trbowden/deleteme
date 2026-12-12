@@ -198,7 +198,7 @@ export default function Settings() {
             You can then change that password and watch out for scam emails and calls that use your details.
           </p>
           <ul className="list-disc space-y-1 pl-5 text-muted-foreground">
-            <li>Checks every email address in your BEraced account, including your Google accounts, on each security scan.</li>
+            <li>Checks every email address in your BEraced account, including your email accounts, on each security scan.</li>
             <li>Uses Have I Been Pwned, the best-known independent database of data breaches, with billions of leaked records. (&quot;Pwned&quot; is internet slang for &quot;hacked&quot;.)</li>
             <li>
               <span className="font-medium text-foreground">Cost: $4.39 a month, billed yearly ($52.68), paid straight to Have I Been Pwned.</span>{" "}

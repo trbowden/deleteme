@@ -186,7 +186,7 @@ function UserSheet({ id, onClose }: { id: string; onClose: () => void }) {
             </section>
 
             {x.google_accounts.length > 0 && (
-              <section><div className="mb-1 font-medium">Google accounts</div>
+              <section><div className="mb-1 font-medium">Email accounts</div>
                 <ul className="space-y-0.5 text-xs">{x.google_accounts.map((g, i) => <li key={i}>{g.label} ({g.email ?? "no address"}) · Gmail {g.gmail_connected_at ? "connected" : "not connected"} · last import {ago(g.last_import_at)}</li>)}</ul>
               </section>
             )}

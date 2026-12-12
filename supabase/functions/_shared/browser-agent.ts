@@ -129,7 +129,7 @@ export const AGENT_TOOLS = [
   {
     name: "wait",
     description: "Wait for the page to finish loading or for something to appear.",
-    input_schema: S({ seconds: { type: "integer", minimum: 1, maximum: 20 }, why }, ["seconds", "why"]),
+    input_schema: S({ seconds: { type: "integer", description: "1 to 20" }, why }, ["seconds", "why"]),
   },
   {
     name: "ask_user",

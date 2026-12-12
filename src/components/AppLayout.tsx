@@ -13,7 +13,7 @@ import { NotificationsBell } from "@/components/Notifications";
 const NAV = [
   { to: "/dashboard", label: "Dashboard", icon: LayoutDashboard },
   { to: "/accounts", label: "Accounts", icon: List },
-  { to: "/google-accounts", label: "Google accounts", icon: Users },
+  { to: "/email-accounts", label: "Email accounts", icon: Users },
   { to: "/import", label: "Import passwords", icon: Upload },
   { to: "/schedules", label: "Schedules", icon: CalendarClock },
   { to: "/requests", label: "Privacy requests", icon: FileText },

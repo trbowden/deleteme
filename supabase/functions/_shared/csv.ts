@@ -1,5 +1,9 @@
-// Password export parsing (pure TypeScript). Google Password Manager exports
-// "name,url,username,password,note"; other managers differ, so columns are matched by name.
+// Password export parsing (pure TypeScript). Columns are matched by name, so exports from most
+// password managers work: Google Password Manager, Chrome and Edge ("name,url,username,password,note"),
+// Apple Passwords ("Title,URL,Username,Password,Notes,OTPAuth"), 1Password ("Title,Url,Username,Password,...,Notes"),
+// Bitwarden ("name,...,login_uri,login_username,login_password"), LastPass ("url,username,password,totp,extra,name,..."),
+// Firefox ("url,username,password,httpRealm,..."), Dashlane ("username,...,title,password,note,url,...") and
+// Proton Pass ("type,name,url,email,username,password,note,...").
 
 export interface CsvLogin {
   name: string | null;
@@ -46,8 +50,8 @@ export function parseCsv(text: string): string[][] {
 
 const ALIASES: Record<keyof CsvLogin, string[]> = {
   name: ["name", "title", "site", "account"],
-  url: ["url", "website", "web site", "login_uri", "login uri", "origin_url", "address"],
-  username: ["username", "user name", "login", "login_username", "email", "user"],
+  url: ["url", "website", "web site", "login_uri", "login uri", "origin_url", "website address", "address"],
+  username: ["username", "user name", "login_username", "login", "user", "email", "email address"],
   password: ["password", "login_password", "pass"],
   note: ["note", "notes", "comment", "extra"],
 };
@@ -63,7 +67,15 @@ export function parsePasswordExport(text: string): ParseResult {
   const rows = parseCsv(text);
   if (rows.length < 1) return { logins: [], skipped: 0, columns: [], error: "The file is empty." };
   const header = rows[0].map((h) => h.trim().toLowerCase());
-  const col = (k: keyof CsvLogin) => header.findIndex((h) => ALIASES[k].includes(h));
+  // the first alias found wins, so "username" is preferred over "email" when a file has both
+  const col = (k: keyof CsvLogin) => {
+    for (const a of ALIASES[k]) {
+      const i = header.indexOf(a);
+      if (i >= 0) return i;
+    }
+    return -1;
+  };
+  const iEmail = header.indexOf("email");
   const iUrl = col("url");
   const iUser = col("username");
   const iPw = col("password");
@@ -77,14 +89,15 @@ export function parsePasswordExport(text: string): ParseResult {
   for (const r of rows.slice(1)) {
     const url = (r[iUrl] ?? "").trim();
     const password = r[iPw] ?? "";
-    if (!url) {
+    // LastPass keeps secure notes as rows with the address http://sn; Bitwarden notes and cards have no address
+    if (!url || /^https?:\/\/sn\/?$/i.test(url)) {
       skipped++;
       continue;
     }
     logins.push({
       name: iName >= 0 ? (r[iName] ?? "").trim() || null : null,
       url,
-      username: iUser >= 0 ? (r[iUser] ?? "").trim() : "",
+      username: (iUser >= 0 ? (r[iUser] ?? "").trim() : "") || (iEmail >= 0 ? (r[iEmail] ?? "").trim() : ""),
       password,
       note: iNote >= 0 ? (r[iNote] ?? "").trim() || null : null,
     });

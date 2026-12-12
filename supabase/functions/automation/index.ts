@@ -19,6 +19,7 @@
 //   guide         { account_id }       Claude-written guided steps for the site (cached per site)
 //   check_start   { account_id }       sign-in check now: the robot signs in and reports what it can do (aal2)
 //   check_all     {}                   queue sign-in checks for every open account with a saved password (aal2)
+//   check_pause   { paused }           pause or resume the queued sign-in checks (resuming needs aal2)
 import { adminClient, HttpError, requireUser, serve, str, uuid } from "../_shared/auth.ts";
 import { ACTION_WORDS, claudeAllowed, followMovedSites, newPassword, queueAutomation, startSignInCheck, type AutoAction } from "../_shared/automation.ts";
 import { historyLine, MAX_TURNS, recipeFromTrace, workDomain, type AutoActionName, type Observation, type PageElement, type TraceEntry } from "../_shared/browser-agent.ts";
@@ -29,6 +30,7 @@ import { notify } from "../_shared/notify.ts";
 import { strength } from "../_shared/strength.ts";
 import { isNetworkError } from "../_shared/sitecheck.ts";
 import { checkAccountSite, forgetGoneSite } from "../_shared/sites-gone.ts";
+import { isSensitiveSite } from "../_shared/sensitive.ts";
 
 const ACTIONS: AutoAction[] = ["remove_data", "export_data", "change_password", "delete_account"];
 
@@ -332,12 +334,33 @@ serve(async (req, body) => {
     // the 5-minute tick works through these a few at a time
     await requireUser(req, { aal2: true });
     if (!(await claudeAllowed(admin, user.id))) throw new HttpError(403, "Sign-in checks aren't available yet");
-    const { data, error } = await admin.from("accounts").update({ sign_in_check_due: true }).eq("user_id", user.id).eq("has_password", true)
-      .is("sign_in_checked_at", null).not("status", "in", "(done,deactivated,ignored,site_gone)").select("id");
+    // a new round for the progress view, unless one is still going
+    const { count: left } = await admin.from("accounts").select("id", { count: "exact", head: true }).eq("user_id", user.id).eq("sign_in_check_due", true);
+    // accounts never checked, and checks that failed (they run again); banks, brokers and government
+    // sites are left for the user to start by hand (isSensitiveSite)
+    const { data: cands, error } = await admin.from("accounts").select("id, domain, site_name").eq("user_id", user.id).eq("has_password", true)
+      .or("sign_in_checked_at.is.null,sign_in_check->>failed.eq.true").not("status", "in", "(done,deactivated,ignored,site_gone)").limit(5000);
     if (error) throw error;
+    const ids = (cands ?? []).filter((a) => !isSensitiveSite(a.domain, a.site_name)).map((a) => a.id as string);
+    for (let i = 0; i < ids.length; i += 200) {
+      const { error: e2 } = await admin.from("accounts").update({ sign_in_check_due: true }).in("id", ids.slice(i, i + 200));
+      if (e2) throw e2;
+    }
+    const data = ids;
+    const skipped = (cands?.length ?? 0) - ids.length;
+    await admin.from("profiles").update({ sign_in_checks_paused: false, ...(!left ? { sign_in_batch_at: new Date().toISOString() } : {}) }).eq("id", user.id);
     // each check waits for the account's site check, so queue those that never had one
     await admin.from("accounts").update({ site_check_due: true }).eq("user_id", user.id).eq("sign_in_check_due", true).is("site_check", null);
-    return { queued: data?.length ?? 0 };
+    return { queued: data.length, skipped };
+  }
+
+  if (action === "check_pause") {
+    const paused = body.paused !== false;
+    // resuming lets BEraced sign in with saved passwords again
+    if (!paused) await requireUser(req, { aal2: true });
+    await admin.from("profiles").update({ sign_in_checks_paused: paused }).eq("id", user.id);
+    await logEvent(admin, user.id, null, "checks_paused", paused ? "You paused BEraced's sign-in checks" : "You resumed BEraced's sign-in checks");
+    return { paused };
   }
 
   if (action === "capabilities") {
