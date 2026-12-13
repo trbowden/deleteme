@@ -125,13 +125,13 @@ export default function Dashboard() {
         <section className="mb-4">
           {robotStarted && (
             <div className="mb-2 flex flex-wrap items-center justify-between gap-3 rounded-lg border bg-card p-4">
-              <div><div className="font-medium">Check my accounts</div><div className="text-sm text-muted-foreground">BEraced signs in with your saved passwords and finds how to close each account. It re-checks accounts that didn't finish or were checked by the older robot. Free, changes nothing, banks and government sites are left for you.</div></div>
+              <div><div className="font-medium">Check my accounts</div><div className="text-sm text-muted-foreground">BEraced signs in to each account with your saved password and finds out how to close it. It only looks: it doesn't change or delete anything. There's no charge. It skips banks, investment and government sites; you can check those one at a time from each account's page. Accounts already checked by the current robot aren't checked again.</div></div>
               <RequireTwoStep what="sign in with your saved passwords"><Button onClick={() => checkAll.mutate(undefined)} disabled={checkAll.isPending || work.s.queued > 0}>{work.s.queued > 0 ? "Checking…" : "Start"}</Button></RequireTwoStep>
             </div>
           )}
           {!robotStarted ? (
             <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border bg-card p-4">
-              <div><div className="font-medium">Let BEraced check your accounts</div><div className="text-sm text-muted-foreground">It signs in with your saved passwords, changes nothing, and finds how to close each account. Banks and government sites are left for you.</div></div>
+              <div><div className="font-medium">Let BEraced check your accounts</div><div className="text-sm text-muted-foreground">BEraced signs in to each account with your saved password and finds out how to close it. It only looks: it doesn't change or delete anything. There's no charge. It skips banks, investment and government sites; you can check those one at a time from each account's page.</div></div>
               <RequireTwoStep what="sign in with your saved passwords"><Button onClick={() => checkAll.mutate(undefined)} disabled={checkAll.isPending}>Start</Button></RequireTwoStep>
             </div>
           ) : <WorkInProgress variant="compact" />}
