@@ -52,4 +52,19 @@ automated actions on other sites, and anything hard to undo.
 - Updating the user's password manager (Tim, 2026-12-12): no password manager lets BEraced write to it, so
   `/password-manager` lists passwords the robot changed (download as a Chrome-format CSV, vault `manager_export`, aal2,
   logged) and closed or gone accounts to delete by hand, until the user marks each done (`accounts.manager_synced_at`).
+- Robot success rate (Tim, 2026-12-13): targets are a definite answer on 70% of sign-in checks (signed in, password
+  refused, no account, or a code asked) and a known way to close for 80% of open accounts on working sites (Admin >
+  Robot, `robot_report()`). The finder (`runner/src/find.ts`) is shared with the local test bench
+  (`bun runner/probe/fixtures.ts`, synthetic sites, no network; `runner/probe/probe.ts` for real sites where the
+  network allows). Every check also reads the site's public help and privacy pages for a way to close
+  (`findClose`, links only) and `/.well-known/change-password`; what it finds is shared in `site_directory` (blanks only).
+  The robot doesn't disguise itself or get around bot checks: a site that turns it away is reported as `blocked`.
+- Clean slate UI (Tim, 2026-12-13): Today (`/dashboard`) shows "% cleaned up", at most 3 next steps, one group per
+  account (`_shared/cleanup.ts`: fix now, close, tidy, gone) and the full list in a collapsed box; "Fix 5 today" (`/fix`)
+  asks "Do you still use this?" (`accounts.in_use`) and guides closing (delete page, help page, request form or a
+  privacy email the user sends) or a password change (strong password, `vault set_password` with `changed`, which
+  sets `password_changed_at` for the password manager update). Dead sites clear in one click (`site_forget_all`).
+  People-search opt-outs (`/people-search`, `src/lib/brokers.ts`, `broker_optouts`; California DROP for CA users), the
+  weekly "3 things" email (jobs tick, `profiles.weekly_email`), and "How we protect you" (`/how-we-protect-you`, public
+  `/security`): every line there must stay true.
 - Shared logic used by both the website and functions lives in `supabase/functions/_shared/` as pure TypeScript.

@@ -11,6 +11,8 @@ import { logEvent } from "../_shared/events.ts";
 import { checkAccountSite } from "../_shared/sites-gone.ts";
 import { checksAllowed, startSignInCheck } from "../_shared/automation.ts";
 import { isSensitiveSite } from "../_shared/sensitive.ts";
+import { nextSteps, progress, type CleanAccount } from "../_shared/cleanup.ts";
+import { sendEmail } from "../_shared/notify.ts";
 import type { SupabaseClient } from "npm:@supabase/supabase-js@2";
 
 const TICK_BUDGET_MS = 120_000;
@@ -60,7 +62,33 @@ async function tick(admin: SupabaseClient) {
   const stuck = await failStuckRuns(admin);
   const sites = await siteChecks(admin, t0);
   const sign_in_checks = await signInChecks(admin);
-  return { ran: ran.length, password_users: users.length, stuck, sites, sign_in_checks };
+  const weekly = Date.now() - t0 < TICK_BUDGET_MS * 0.8 ? await weeklyEmails(admin) : 0;
+  return { ran: ran.length, password_users: users.length, stuck, sites, sign_in_checks, weekly };
+}
+
+// The weekly "3 things this week" email (Tim, 2026-12-13): at most once a week per user, a few users
+// per tick, only to users who have accounts with something left to do. Turned off in Settings.
+async function weeklyEmails(admin: SupabaseClient): Promise<number> {
+  const weekAgo = new Date(Date.now() - 7 * 86400000).toISOString();
+  const { data: users } = await admin.from("profiles").select("id, email, full_name, weekly_email_at, created_at")
+    .eq("weekly_email", true).is("suspended_at", null).lt("created_at", weekAgo)
+    .or(`weekly_email_at.is.null,weekly_email_at.lt.${weekAgo}`).order("weekly_email_at", { ascending: true, nullsFirst: true }).limit(10);
+  let sent = 0;
+  for (const u of users ?? []) {
+    // claim first so an overlapping tick can't send twice
+    const { data: claimed } = await admin.from("profiles").update({ weekly_email_at: new Date().toISOString() }).eq("id", u.id)
+      .or(`weekly_email_at.is.null,weekly_email_at.lt.${weekAgo}`).select("id");
+    if (!claimed?.length || !u.email) continue;
+    const { data: accs } = await admin.from("my_accounts").select("id, site_name, domain, username, status, chosen_action, compromised, reused_count, weak, breaches, last_used_at, in_use, site_check, sign_in_check, found_in_mail_at")
+      .eq("user_id", u.id).limit(5000);
+    const list = (accs ?? []) as CleanAccount[];
+    const steps = nextSteps(list, 3);
+    if (!steps.length) continue;
+    const p = progress(list);
+    const text = `Your accounts are ${p.pct}% cleaned up. Here are 3 things for this week, about 10 minutes in all:\n\n${steps.map((s, i) => `${i + 1}. ${s.title}. ${s.why}`).join("\n")}`;
+    if (await sendEmail(u.email, `${steps.length} thing${steps.length === 1 ? "" : "s"} to do this week (${p.pct}% cleaned up)`, text, "/fix")) sent++;
+  }
+  return sent;
 }
 
 // Site checks the user asked for ("Check which sites still exist"), and daily re-checks of sites

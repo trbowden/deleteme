@@ -5,10 +5,11 @@ import type { Browser, Page } from "@cloudflare/puppeteer";
 import type { WorkflowStep } from "cloudflare:workers";
 import { hostAllowed, usesSecret, type Job, type Step } from "./recipe";
 import {
-  classify, COLLECT_JS, findAbilities, learnedSteps, movesFor, RECORD_JS, recordingUsable, sameSite, SCAN_JS, settingsLinks,
-  signInLinks, stepsFromRecording, type Findings, type PageKind, type PageState, type Recorded,
+  classify, closeLinks, COLLECT_JS, findCloseWays, type CloseWays, findAbilities, learnedSteps, RECORD_JS, recordingUsable, SCAN_JS, settingsLinks,
+  stepsFromRecording, type Findings, type PageKind, type PageState, type Recorded,
 } from "./signin";
 import { runStep } from "./index";
+import { findSignIn, type Driver } from "./find";
 
 export interface Helpers {
   step: WorkflowStep;
@@ -22,7 +23,7 @@ export interface Helpers {
   call: <T = Record<string, unknown>>(action: string, body: Record<string, unknown>) => Promise<T>;
 }
 
-type Outcome = PageKind | "no_form" | "unclear" | "unreachable";
+type Outcome = PageKind | "no_form" | "unclear" | "unreachable" | "blocked" | "other_domain";
 
 interface SignInResult {
   kind: Outcome;
@@ -53,6 +54,30 @@ async function go(page: Page, url: string, allowed: string): Promise<boolean> {
       return false;
     }
   }
+}
+
+/** find.ts's browser actions on a Browser Run page. Never leaves the account's own domain. */
+function puppeteerDriver(page: Page, allowed: string): Driver {
+  return {
+    async goto(url) {
+      if (!hostAllowed(url, allowed)) return null;
+      try {
+        const res = await page.goto(url, { waitUntil: "networkidle2", timeout: 30_000 });
+        return res ? res.status() : 0;
+      } catch {
+        try {
+          const res = await page.goto(url, { waitUntil: "domcontentloaded", timeout: 20_000 });
+          await sleep(2500);
+          return res ? res.status() : 0;
+        } catch {
+          return null;
+        }
+      }
+    },
+    evaluate: async <T,>(js: string) => (await page.evaluate(js)) as T,
+    click: (selector) => click(page, selector),
+    url: () => page.url(),
+  };
 }
 
 async function click(page: Page, selector: string) {
@@ -98,78 +123,18 @@ async function signIn(page: Page, job: Job, say: (t: string) => Promise<void>): 
     recipeFailed = true; // the page changed before the password: find the way again
   }
 
-  // 2. find the sign-in form
-  const order = movesFor(allowed.replace(/^www\./, ""), job.move_order ?? []);
-  let mi = 0;
-  let cookie: string | null = null;
-  let foundBy: string | null = null;
-  let entry = job.start_url;
-  const linksTried = new Set<string>();
-  const framesTried = new Set<string>();
-  await say(`Opening ${new URL(job.start_url).hostname}`);
-  if (!(await go(page, job.start_url, allowed))) moves.push("start_failed");
-  let state = await scan(page).catch(() => null);
-  for (let n = 0; n < 16 && Date.now() < deadline; n++) {
-    if (!state) state = await scan(page).catch(() => null);
-    if (!state) { await sleep(1500); continue; }
-    if (state.captcha || classify(state, false) === "captcha") return { kind: "captcha", moves, found_by: foundBy, learned: [], recipe_failed: recipeFailed, url: page.url() };
-    if (state.cookie && !cookie) {
-      cookie = state.cookie;
-      moves.push("cookies");
-      await say(`Closing ${site}'s cookie notice`);
-      await click(page, state.cookie);
-      await sleep(800);
-      state = null;
-      continue;
-    }
-    if (state.user || state.pass) break;
-    if (n === 0) {
-      moves.push("wait"); // pages that draw their form after loading
-      await sleep(3000);
-      state = null;
-      continue;
-    }
-    const frame = state.frames?.find((f) => sameSite(f, allowed) && /log.?in|sign.?in|auth|account|sso/i.test(f) && !framesTried.has(f));
-    if (frame) {
-      framesTried.add(frame);
-      moves.push("frame");
-      await say("Opening the sign-in box inside the page");
-      foundBy = "frame";
-      entry = frame;
-      await go(page, frame, allowed);
-      state = null;
-      continue;
-    }
-    const link = linksTried.size < 3 ? signInLinks(state, allowed).find((l) => !linksTried.has(l.selector)) : undefined;
-    if (link) {
-      linksTried.add(link.selector);
-      moves.push("signin_link");
-      await say(`Following ${site}'s own sign-in link`);
-      foundBy = "signin_link";
-      if (link.href) await go(page, link.href, allowed);
-      else await click(page, link.selector);
-      await sleep(1500);
-      entry = page.url();
-      state = null;
-      continue;
-    }
-    const m = order[mi++];
-    if (!m) break;
-    moves.push(m.name);
-    await say(`Looking for the sign-in page at ${new URL(m.url).hostname}${new URL(m.url).pathname === "/" ? "" : new URL(m.url).pathname}`);
-    foundBy = m.name;
-    entry = m.url;
-    if (!(await go(page, m.url, allowed))) { state = { ...state, user: null, pass: null, frames: [], signInLinks: [] }; continue; }
-    await sleep(1000);
-    state = null;
+  // 2. find the sign-in form (find.ts: the same code the local probe tests)
+  const found = await findSignIn(puppeteerDriver(page, allowed), job.start_url, allowed, job.move_order ?? [], say, Math.max(30_000, deadline - Date.now()));
+  moves.push(...found.moves);
+  const cookie = found.cookie;
+  const foundBy = found.found_by;
+  const entry = found.entry;
+  if (found.outcome !== "form" || !found.state) {
+    const kind: Outcome = found.outcome === "signed_in" ? "signed_in" : found.outcome === "captcha" ? "captcha"
+      : found.outcome === "blocked" ? "blocked" : found.outcome === "unreachable" ? "unreachable" : found.outcome === "other_domain" ? "other_domain" : "no_form";
+    return { kind, moves, found_by: null, learned: [], recipe_failed: recipeFailed, url: found.other_domain ?? page.url() };
   }
-  if (!state || !(state.user || state.pass)) {
-    const kind: Outcome = state && state.signOut ? "signed_in" : "no_form";
-    return { kind, moves, found_by: null, learned: [], recipe_failed: recipeFailed, url: page.url() };
-  }
-  if (!hostAllowed(page.url(), allowed)) return { kind: "no_form", moves, found_by: foundBy, learned: [], recipe_failed: recipeFailed, url: page.url() };
-  if (page.url() !== entry) entry = page.url();
-  if (foundBy === null) foundBy = "start";
+  let state: PageState = found.state;
 
   // 3. the email or username, then (on two-page forms) Next
   const job2 = job;
@@ -237,7 +202,48 @@ async function lookAround(page: Page, job: Job, say: (t: string) => Promise<void
   return findAbilities(pages, job.delete_url);
 }
 
+/**
+ * A way to close the account from the site's public pages: a help page about deleting it, a privacy
+ * request form or the privacy contact, and the site's change-password page (/.well-known/change-password).
+ * Opens links only, on the account's own domain; never clicks a button.
+ */
+async function findClose(page: Page, job: Job, say: (t: string) => Promise<void>): Promise<CloseWays> {
+  const allowed = job.allowed_domain;
+  const pages: PageState[] = [];
+  const deadline = Date.now() + 90_000;
+  await say(`Looking for ${job.site.name}'s help and privacy pages`);
+  if (await go(page, `https://${allowed}/`, allowed)) {
+    const home = await scan(page).catch(() => null);
+    if (home) {
+      pages.push(home);
+      const queue = closeLinks(home, allowed);
+      for (let i = 0; i < queue.length && Date.now() < deadline; i++) {
+        if (!(await go(page, queue[i], allowed))) continue;
+        const st = await scan(page).catch(() => null);
+        if (!st) continue;
+        pages.push(st);
+        // a privacy policy often links the request form or the "delete your account" help page
+        for (const more of closeLinks(st, allowed, 2)) if (!queue.includes(more) && queue.length < 5) queue.push(more);
+      }
+    }
+  }
+  const ways = findCloseWays(pages, allowed);
+  if (!ways.change_password && Date.now() < deadline) {
+    // the standard address that sends you to a site's change-password page (W3C well-known URL)
+    if (await go(page, `https://${allowed}/.well-known/change-password`, allowed)) {
+      const url = page.url();
+      if (hostAllowed(url, allowed) && !/\.well-known/.test(url)) {
+        const st = await scan(page).catch(() => null);
+        if (st && !/not found|404|page (doesn'?t|does not) exist/.test(st.bodyText.slice(0, 400))) ways.change_password = url.split("#")[0];
+      }
+    }
+  }
+  return ways;
+}
+
 function summary(kind: Outcome, f: Findings | null, site: string): string {
+  if (kind === "no_account") return `${site} says there's no account with your sign-in.`;
+  if (kind === "password_refused") return `${site} refused the saved password.`;
   if (kind === "signed_in" && f) {
     const can = [f.can_delete === "yes" && "delete the account", f.can_remove_data === "yes" && "remove your personal details", f.can_change_password === "yes" && "change the password", f.can_export === "yes" && "download your data"].filter(Boolean);
     return can.length ? `${site}'s settings offer to ${can.join(", ")}.` : `BEraced didn't find a delete or privacy option in ${site}'s settings.`;
@@ -245,22 +251,26 @@ function summary(kind: Outcome, f: Findings | null, site: string): string {
   if (kind === "no_form") return `BEraced couldn't find ${site}'s sign-in page by itself. Show it the way once and it will remember it for everyone.`;
   if (kind === "unclear") return `${site} didn't say whether the sign-in worked. Show BEraced the way once so it learns what success looks like.`;
   if (kind === "unreachable") return `BEraced couldn't open ${site}.`;
+  if (kind === "blocked") return `${site} turned BEraced's browser away. Show BEraced the way once, or check this one yourself.`;
+  if (kind === "other_domain") return `${site} signs you in on another company's website, so BEraced won't send your password there. Check this one yourself.`;
   return "";
 }
 
 const PROBLEM: Record<Outcome, string> = {
   signed_in: "none", password_refused: "password_refused", no_account: "no_account", needs_code: "needs_code", captcha: "captcha",
-  password_form: "other", email_first: "other", other: "other", no_form: "other", unclear: "other", unreachable: "blocked",
+  password_form: "other", email_first: "other", other: "other", no_form: "no_form", unclear: "unclear", unreachable: "unreachable",
+  blocked: "blocked", other_domain: "other_domain",
 };
 
-async function report(h: Helpers, job: Job, r: SignInResult, f: Findings | null, taught: boolean) {
+async function report(h: Helpers, job: Job, r: SignInResult, f: Findings | null, taught: boolean, close: CloseWays | null = null) {
   await h.step.do("report", () => h.call("runner_builtin_report", {
     run_item_id: h.id,
     report: {
       signed_in: r.kind === "signed_in", problem: PROBLEM[r.kind],
       can_delete: f?.can_delete ?? "unknown", can_remove_data: f?.can_remove_data ?? "unknown", can_change_password: f?.can_change_password ?? "unknown",
       can_export: f?.can_export ?? "unknown", two_step: f?.two_step ?? "unknown", delete_page: f?.delete_page ?? "",
-      summary: summary(r.kind, f, job.site.name), teach: r.kind === "no_form" || r.kind === "unclear",
+      summary: summary(r.kind, f, job.site.name), teach: r.kind === "no_form" || r.kind === "unclear" || r.kind === "blocked",
+      close: close ?? undefined,
     },
     learned: r.learned, moves: r.moves, found_by: r.found_by, recipe_failed: r.recipe_failed, taught,
   }).then(() => true));
@@ -302,7 +312,20 @@ export async function builtinRun(h: Helpers, job: Job) {
       }
     });
   }
-  await report(h, job, r, f, false);
+  let close: CloseWays | null = null;
+  if (r.kind !== "unreachable" && r.kind !== "no_account") {
+    close = await h.step.do("find a way to close", { retries: { limit: 0, delay: "1 second" }, timeout: "3 minutes" }, async () => {
+      const { browser, page } = await h.attach(h.sessionId);
+      try {
+        return await findClose(page, job, say(h));
+      } catch {
+        return null;
+      } finally {
+        browser.disconnect();
+      }
+    });
+  }
+  await report(h, job, r, f, false, close);
 }
 
 /**

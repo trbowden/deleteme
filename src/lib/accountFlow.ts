@@ -25,7 +25,7 @@ export interface SignInCheck {
   at: string;
   domain: string;
   signed_in: boolean;
-  problem: "none" | "password_refused" | "no_account" | "needs_code" | "captcha" | "blocked" | "other";
+  problem: "none" | "password_refused" | "no_account" | "needs_code" | "captcha" | "blocked" | "no_form" | "unclear" | "unreachable" | "other_domain" | "other";
   can_delete: Ability;
   can_remove_data: Ability;
   can_change_password: Ability;
@@ -36,7 +36,11 @@ export interface SignInCheck {
   failed?: boolean;
   teach?: boolean;               // BEraced couldn't find the way in: the user can show it once
   how?: "built-in" | "taught";   // how the check signed in (older checks used Claude)
+  close?: CloseWays;             // a way to close found on the site's public pages (2026-12-13)
 }
+
+/** What the robot found on the site's public help and privacy pages. */
+export interface CloseWays { help_page: string; privacy_form: string; privacy_email: string; privacy_url: string; change_password: string }
 
 /** canCheck: BEraced may sign in by itself here (assistant available and a password saved). */
 export interface FlowOpts { canCheck: boolean }

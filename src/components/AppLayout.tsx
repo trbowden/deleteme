@@ -1,6 +1,6 @@
 import { NavLink, Outlet } from "react-router-dom";
 import { useState, type ReactNode } from "react";
-import { KeyRound,
+import { KeyRound, Wrench, UserSearch, ChevronDown, ChevronRight,
   Activity as ActivityIcon, CalendarClock, CreditCard, FileText, LayoutDashboard, List, LogOut, Menu, Settings as SettingsIcon,
   ShieldCheck, SlidersHorizontal, Upload, UserCircle, Users,
 } from "lucide-react";
@@ -10,16 +10,22 @@ import { Button } from "@/components/ui/button";
 import { supabase, useRows } from "@/hooks/useDb";
 import { NotificationsBell } from "@/components/Notifications";
 
+// The few pages everyone needs come first; the rest are under "More" (Tim, 2026-12-13: keep it simple).
 const NAV = [
-  { to: "/dashboard", label: "Dashboard", icon: LayoutDashboard },
-  { to: "/accounts", label: "Accounts", icon: List },
+  { to: "/dashboard", label: "Today", icon: LayoutDashboard },
+  { to: "/fix", label: "Fix 5 today", icon: Wrench },
+  { to: "/accounts", label: "All accounts", icon: List },
   { to: "/email-accounts", label: "Email accounts", icon: Users },
   { to: "/import", label: "Import passwords", icon: Upload },
   { to: "/password-manager", label: "Update password manager", icon: KeyRound },
-  { to: "/schedules", label: "Schedules", icon: CalendarClock },
+  { to: "/people-search", label: "People-search sites", icon: UserSearch },
+];
+const MORE = [
   { to: "/requests", label: "Privacy requests", icon: FileText },
+  { to: "/schedules", label: "Schedules", icon: CalendarClock },
   { to: "/activity", label: "Activity log", icon: ActivityIcon },
   { to: "/features", label: "Features", icon: SlidersHorizontal },
+  { to: "/how-we-protect-you", label: "How we protect you", icon: ShieldCheck },
   { to: "/billing", label: "Plan & billing", icon: CreditCard },
   { to: "/settings", label: "Settings", icon: SettingsIcon },
 ];
@@ -29,10 +35,9 @@ export function AppLayout() {
   const [open, setOpen] = useState(false);
   const needs = useRows<{ id: string }[]>(["needs-count"], () => supabase.from("accounts").select("id").eq("status", "needs_you").limit(99));
   const badge = (to: string) => (to === "/accounts" ? needs.data?.length ?? 0 : 0);
-  const items = profile?.is_admin ? [...NAV, { to: "/admin", label: "Admin", icon: ShieldCheck }] : NAV;
-  const nav = (
-    <nav className="flex flex-col gap-1 p-3">
-      {items.map((n) => (
+  const [more, setMore] = useState(false);
+  const extra = profile?.is_admin ? [...MORE, { to: "/admin", label: "Admin", icon: ShieldCheck }] : MORE;
+  const link = (n: (typeof NAV)[number]) => (
         <NavLink key={n.to} to={n.to} onClick={() => setOpen(false)}
           className={({ isActive }) => cn("flex items-center gap-3 rounded-md px-3 py-2 text-sm text-sidebar-foreground hover:bg-sidebar-accent",
             isActive && "bg-sidebar-accent font-medium text-sidebar-primary")}>
@@ -40,7 +45,14 @@ export function AppLayout() {
           {n.label}
           {badge(n.to) > 0 && <span className="ml-auto rounded-full bg-warning px-1.5 text-xs text-warning-foreground" title="Accounts that need you">{badge(n.to)}</span>}
         </NavLink>
-      ))}
+  );
+  const nav = (
+    <nav className="flex flex-col gap-1 p-3">
+      {NAV.map(link)}
+      <button onClick={() => setMore((v) => !v)} aria-expanded={more} className="flex items-center gap-3 rounded-md px-3 py-2 text-sm text-sidebar-foreground opacity-80 hover:bg-sidebar-accent">
+        {more ? <ChevronDown className="h-4 w-4" /> : <ChevronRight className="h-4 w-4" />} More
+      </button>
+      {more && extra.map(link)}
     </nav>
   );
   return (

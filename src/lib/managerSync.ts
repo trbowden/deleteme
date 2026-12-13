@@ -4,7 +4,7 @@
  *   - passwords the robot changed: downloaded as a CSV file to import (it updates those entries);
  *   - accounts closed, or on sites that no longer exist: entries to delete by hand.
  */
-export interface SyncAccount { id: string; site_name: string; domain: string; username: string; status: string; done_at: string | null; manager_synced_at: string | null }
+export interface SyncAccount { id: string; site_name: string; domain: string; username: string; status: string; done_at: string | null; manager_synced_at: string | null; password_changed_at?: string | null }
 export interface PasswordChange { account_id: string; finished_at: string }
 
 const CLOSED = ["done", "deactivated", "site_gone"];
@@ -15,7 +15,9 @@ export function pendingUpdates(accounts: SyncAccount[], changes: PasswordChange[
   const after = (at: string | null, synced: string | null) => Boolean(at) && (!synced || at! > synced);
   const remove = accounts.filter((a) => CLOSED.includes(a.status) && (a.status === "site_gone" ? !a.manager_synced_at : after(a.done_at ?? "1970-01-01", a.manager_synced_at)));
   const removeIds = new Set(remove.map((a) => a.id));
-  const changed = accounts.filter((a) => !removeIds.has(a.id) && after(latest.get(a.id) ?? null, a.manager_synced_at));
+  // the robot's password changes, and ones the user made on the site and saved in BEraced ("Fix 5 today")
+  const lastChange = (a: SyncAccount) => [latest.get(a.id), a.password_changed_at].filter(Boolean).sort().pop() ?? null;
+  const changed = accounts.filter((a) => !removeIds.has(a.id) && after(lastChange(a), a.manager_synced_at));
   return { changed, remove };
 }
 

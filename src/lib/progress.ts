@@ -42,10 +42,12 @@ export function summarize(rows: WorkRow[], batchAt: string | null, now = Date.no
   const tally: Record<Outcome, number> = { can_delete: 0, signed_in: 0, password_refused: 0, no_account: 0, needs_you: 0, failed: 0 };
   for (const r of round) tally[outcomeOf(r.sign_in_check!)]++;
   const done = round.length;
+  // a way to close the account: the settings' delete option, or the site's help page, request form or privacy email
+  const closeFound = round.filter((r) => { const c = r.sign_in_check!; return c.can_delete === "yes" || Boolean(c.delete_page || c.close?.help_page || c.close?.privacy_form || c.close?.privacy_email); }).length;
   const total = done + queued;
   const minutesLeft = Math.ceil(queued / CHECKS_PER_TICK) * TICK_MINUTES;
   return {
-    queued, done, total, pct: total ? Math.round((done / total) * 100) : 0, minutesLeft, tally, recent: round.slice(0, 8),
+    queued, done, total, closeFound, pct: total ? Math.round((done / total) * 100) : 0, minutesLeft, tally, recent: round.slice(0, 8),
     sitesQueued: rows.filter((r) => r.site_check_due).length,
     passwordsQueued: rows.filter((r) => r.has_password && !r.password_checked_at).length,
     lastResultAt: round[0]?.sign_in_checked_at ?? null,

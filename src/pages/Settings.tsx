@@ -171,6 +171,9 @@ export default function Settings() {
         <Row label="Email" help={`To ${profile.email}.`}>
           <Switch checked={profile.notify_email} onCheckedChange={(v) => update({ notify_email: v })} aria-label="Email notifications" />
         </Row>
+        <Row label="Weekly email: 3 things this week" help="Once a week, the three most useful things to do next and how far along you are. About 10 minutes of work.">
+          <Switch checked={profile.weekly_email ?? true} onCheckedChange={(v) => update({ weekly_email: v })} aria-label="Weekly email" />
+        </Row>
         <Row label="Text messages (optional)" help="Only for urgent alerts: a newly leaked password, or a deletion that's waiting for you. Message and data rates may apply. Reply STOP to stop.">
           <Switch checked={profile.notify_sms} disabled={!profile.sms_opt_in_at} onCheckedChange={(v) => update(v ? { notify_sms: true } : { notify_sms: false })} aria-label="Text notifications" />
         </Row>

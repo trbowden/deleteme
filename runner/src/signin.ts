@@ -199,18 +199,30 @@ export const recordingUsable = (steps: Step[]) => steps.some((s) => "fill" in s 
 // Page code (runs inside the page). Stable selectors use the same rules as observe.ts.
 
 const STABLE = String.raw`
-  const unique = (s) => { try { return document.querySelectorAll(s).length === 1; } catch (e) { return false; } };
+  // every element matching sel, including inside open shadow roots (web components)
+  const deepAll = (sel, root = document, out = []) => {
+    try { out.push(...root.querySelectorAll(sel)); } catch (e) {}
+    for (const el of root.querySelectorAll('*')) if (el.shadowRoot) deepAll(sel, el.shadowRoot, out);
+    return out;
+  };
+  const unique = (s, root = document) => { try { return root.querySelectorAll(s).length === 1; } catch (e) { return false; } };
   const q = (v) => v.replace(/\\/g, '\\\\').replace(/"/g, '\\"');
+  // a selector that finds el again; inside a web component it is "host >>> inner" (Puppeteer's deep combinator)
   const stable = (el) => {
+    const root = el.getRootNode ? el.getRootNode() : document;
+    const local = stableIn(el, root);
+    return root !== document && root.host ? stable(root.host) + ' >>> ' + local : local;
+  };
+  const stableIn = (el, root) => {
     const tag = el.tagName.toLowerCase();
-    if (el.id && !/\d{4,}|:/.test(el.id) && unique('#' + CSS.escape(el.id))) return '#' + CSS.escape(el.id);
+    if (el.id && !/\d{4,}|:/.test(el.id) && unique('#' + CSS.escape(el.id), root)) return '#' + CSS.escape(el.id);
     for (const a of ['data-testid', 'data-test', 'data-qa', 'data-cy', 'name', 'aria-label', 'autocomplete', 'type', 'href', 'placeholder', 'title']) {
       const v = el.getAttribute(a);
       if (!v || v.length > 150) continue;
       if (a === 'type' && !['email', 'password', 'submit', 'tel'].includes(v)) continue;
       if (a === 'href' && /^javascript:|^#$/.test(v)) continue;
       const s = tag + '[' + a + '="' + q(v) + '"]';
-      if (unique(s)) return s;
+      if (unique(s, root)) return s;
     }
     const parts = [];
     let e = el;
@@ -247,16 +259,18 @@ const STABLE = String.raw`
 /** Reads the page into a PageState. */
 export const SCAN_JS = String.raw`(() => {
   ${STABLE}
-  const inputs = Array.from(document.querySelectorAll('input')).filter(visible).filter((e) => !e.disabled);
+  const inputs = deepAll('input').filter(visible).filter((e) => !e.disabled);
   const passEl = inputs.find((e) => (e.getAttribute('type') || '').toLowerCase() === 'password');
   const codeEl = inputs.find((e) => codeLike(e) && (e.getAttribute('type') || '').toLowerCase() !== 'password');
-  const userEl = inputs.find((e) => userLike(e) && e !== codeEl);
+  // the username box: one that says so, else the text box just before the password in the same form
+  const userEl = inputs.find((e) => userLike(e) && e !== codeEl)
+    || (passEl ? inputs.slice(0, inputs.indexOf(passEl)).reverse().find((e) => ['text', 'email', 'tel', ''].includes((e.getAttribute('type') || 'text').toLowerCase()) && e.form === passEl.form && e !== codeEl) : undefined);
   const form = (passEl || userEl) ? (passEl || userEl).form : null;
-  const buttons = Array.from(document.querySelectorAll('button,input[type=submit],input[type=button],[role=button],a[role=button]')).filter(visible);
+  const buttons = deepAll('button,input[type=submit],input[type=button],[role=button],a[role=button]').filter(visible);
   const inForm = form ? buttons.filter((b) => form.contains(b)) : [];
   const submitEl = inForm.find((b) => (b.getAttribute('type') || '').toLowerCase() === 'submit' || /sign ?in|log ?in|continue|next|submit/i.test(words(b))) || inForm[0] || null;
   const nextEl = !passEl && userEl ? (inForm.find((b) => /next|continue/i.test(words(b))) || buttons.find((b) => /^(next|continue)$/i.test(words(b))) || submitEl) : null;
-  const clickable = Array.from(document.querySelectorAll('a[href],button,[role=button],[role=link]')).filter(visible);
+  const clickable = deepAll('a[href],button,[role=button],[role=link]').filter(visible);
   const signIn = clickable.filter((e) => /^\s*(sign ?in|log ?in|login|log on|sign on|my account|account|member login|customer login)\b/i.test(words(e))).slice(0, 6)
     .map((e) => ({ selector: stable(e), href: e.tagName === 'A' ? e.href : null, text: words(e) }));
   const cookieBtns = buttons.filter((b) => /cookie|consent|gdpr|privacy/i.test((b.closest('[id],[class]') || b).outerHTML.slice(0, 400)) || /cookie/i.test((b.closest('div,section,aside') || b).innerText || ''));
@@ -309,3 +323,66 @@ export const RECORD_JS = String.raw`(() => {
 
 /** Collects and clears the recording on the current page. */
 export const COLLECT_JS = `(() => { try { const a = JSON.parse(sessionStorage.getItem('__beraced_rec') || '[]'); sessionStorage.removeItem('__beraced_rec'); return a; } catch (e) { return []; } })()`;
+
+// ---------------------------------------------------------------------------------------------
+// A way to close the account without signing in (Tim, 2026-12-13): the site's own public help and
+// privacy pages. Read only; links are opened, never buttons. Off-site forms are noted, not opened.
+
+export interface CloseWays {
+  help_page: string;     // a help page about deleting or closing the account (same site)
+  privacy_form: string;  // a privacy or deletion request form (may be on a privacy platform)
+  privacy_email: string; // the privacy contact, for a letter the user sends
+  privacy_url: string;   // the privacy policy
+  change_password: string; // the page for changing the password, when the site names one
+}
+
+const DELETE_HELP = /(delete|close|deactivate|cancel|remove) (my |your |an |the )?account|account (deletion|closure|removal)|delete.?account|close.?account|account.?deletion|deactivate/i;
+const PRIVACY_FORM = /(privacy|data|personal information) (request|rights|portal|choices|center|centre)|your privacy choices|do not sell|request (to )?(delete|deletion|access)|data subject|exercise your rights|ccpa|gdpr request|delete (my|your) (data|information)/i;
+const PRIVACY_PAGE = /privacy (policy|notice|statement)|^privacy$|\/privacy/i;
+// trusted privacy request platforms a site may send its users to (opened by the user, never by BEraced)
+const PRIVACY_PLATFORMS = /(^|\.)(onetrust\.com|trustarc\.com|truyo\.com|transcend\.io|ketch\.com|osano\.com|securiti\.ai|privacy\.microsoft\.com|wirewheel\.io|datagrail\.io|mineos\.ai|didomi\.io|termly\.io|iubenda\.com)$/i;
+const MAIL = /[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}/gi;
+const PRIVACY_MAILBOX = /^(privacy|dpo|data.?protection|gdpr|ccpa|dataprivacy|privacyrequests?|legal|data|delete|support|help)\b/i;
+
+/** Pages worth opening to find a way to close the account, best first (same site only). */
+export function closeLinks(s: PageState, allowed: string, max = 3): string[] {
+  const seen = new Set<string>();
+  const score = (l: { href: string; text: string }) => (DELETE_HELP.test(l.text) || DELETE_HELP.test(l.href) ? 5 : 0) + (PRIVACY_FORM.test(l.text) ? 4 : 0) + (PRIVACY_PAGE.test(l.text) || PRIVACY_PAGE.test(l.href) ? 3 : 0) + (/help|support|faq/i.test(l.text) ? 1 : 0);
+  return s.links
+    .filter((l) => /^https:/.test(l.href) && sameSite(l.href, allowed) && !/log ?out|sign ?out|token=|action=/i.test(l.href))
+    .map((l) => ({ href: l.href.split("#")[0], n: score(l) }))
+    .filter((l) => l.n >= 3 && !seen.has(l.href) && (seen.add(l.href), true))
+    .sort((a, b) => b.n - a.n)
+    .slice(0, max)
+    .map((l) => l.href);
+}
+
+/** What the site's public pages offer for closing the account or asking for deletion. */
+export function findCloseWays(pages: PageState[], allowed: string): CloseWays {
+  const links = pages.flatMap((p) => p.links.map((l) => ({ ...l, page: p.url })));
+  const help = links.find((l) => sameSite(l.href, allowed) && DELETE_HELP.test(l.text) && !/log ?out|sign ?out/i.test(l.href))
+    ?? links.find((l) => sameSite(l.href, allowed) && DELETE_HELP.test(l.href));
+  const helpPage = pages.find((p) => sameSite(p.url, allowed) && /(delete|close|deactivate) (your |my |an )?account/.test(p.bodyText.slice(0, 1500)) && !/sign ?in|log ?in/.test(new URL(p.url).pathname));
+  const form = links.find((l) => /^https:/.test(l.href) && PRIVACY_FORM.test(l.text) && (sameSite(l.href, allowed) || PRIVACY_PLATFORMS.test(hostOf(l.href))));
+  const policy = links.find((l) => sameSite(l.href, allowed) && PRIVACY_PAGE.test(l.text)) ?? pages.find((p) => sameSite(p.url, allowed) && /privacy (policy|notice)/.test(p.bodyText.slice(0, 400)));
+  const mails = new Set<string>();
+  for (const l of links) if (/^mailto:/i.test(l.href)) mails.add(decodeURIComponent(l.href.slice(7).split("?")[0]).toLowerCase());
+  for (const p of pages) for (const m of p.bodyText.match(MAIL) ?? []) mails.add(m.toLowerCase());
+  const email = [...mails].filter((m) => PRIVACY_MAILBOX.test(m) && !/\.(png|jpe?g|gif|svg|webp)$/.test(m)).sort((a, b) => rank(a) - rank(b))[0] ?? "";
+  const change = links.find((l) => sameSite(l.href, allowed) && /change (your |my )?password|update (your |my )?password/i.test(l.text));
+  return {
+    help_page: help?.href.split("#")[0] ?? helpPage?.url ?? "",
+    privacy_form: form?.href ?? "",
+    privacy_email: email,
+    privacy_url: policy ? ("href" in policy ? policy.href : policy.url) : "",
+    change_password: change?.href ?? "",
+  };
+  function rank(m: string) {
+    const local = m.split("@")[0];
+    return (/privacy|dpo|data.?protection|gdpr|ccpa/.test(local) ? 0 : 2) + (sameSite(`https://${m.split("@")[1]}/`, allowed) ? 0 : 1);
+  }
+}
+
+function hostOf(url: string) {
+  try { return new URL(url).hostname; } catch { return ""; }
+}

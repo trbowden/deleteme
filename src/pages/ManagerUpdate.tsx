@@ -27,7 +27,7 @@ const MANAGERS: Record<string, { label: string; open: string; importSteps: strin
 
 export default function ManagerUpdate() {
   const [mgr, setMgr] = useState("google");
-  const accounts = useRows<SyncAccount[]>(["accounts", "manager-sync"], () => supabase.from("accounts").select("id,site_name,domain,username,status,done_at,manager_synced_at").limit(5000));
+  const accounts = useRows<SyncAccount[]>(["accounts", "manager-sync"], () => supabase.from("accounts").select("id,site_name,domain,username,status,done_at,manager_synced_at,password_changed_at").limit(5000));
   const changes = useRows<PasswordChange[]>(["run_items", "password-changes"], () =>
     supabase.from("run_items").select("account_id,finished_at").eq("action", "change_password").eq("status", "done").not("finished_at", "is", null).limit(5000));
   const { changed, remove } = pendingUpdates(accounts.data ?? [], changes.data ?? []);
