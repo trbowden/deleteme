@@ -133,6 +133,8 @@ export async function mailDiscovery(admin: SupabaseClient, userId: string): Prom
   let paid = 0;
   const failed: string[] = [];
   for (const mb of boxes as Mailbox[]) {
+    // addresses past the plan's limit are listed but not searched
+    if (!(await admin.rpc("email_account_in_plan", { p_id: mb.id })).data) continue;
     let got: Awaited<ReturnType<typeof mailboxSenders>>;
     try {
       got = await mailboxSenders(admin, userId, mb);

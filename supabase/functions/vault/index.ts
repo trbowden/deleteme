@@ -80,6 +80,7 @@ serve(async (req, body) => {
     const gaId = uuid(body.google_account_id, "Google account");
     const { data: ga } = await caller.db.from("google_accounts").select("id, label").eq("id", gaId).maybeSingle();
     if (!ga) throw new HttpError(404, "Google account not found");
+    if (!(await admin.rpc("email_account_in_plan", { p_id: gaId })).data) throw new HttpError(402, "This email address is over your plan's limit. Upgrade your plan to use it.");
     const logins = (Array.isArray(body.logins) ? body.logins : []) as CsvLogin[];
     if (!logins.length) throw new HttpError(400, "No logins in the file");
     if (logins.length > MAX_LOGINS) throw new HttpError(400, `At most ${MAX_LOGINS} logins per file`);

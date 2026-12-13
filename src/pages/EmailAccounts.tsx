@@ -23,7 +23,7 @@ type Provider = "google" | "microsoft" | "yahoo" | "aol" | "icloud" | "other";
 interface GA {
   id: string; label: string; color: string; email: string | null; aliases: string[]; gmail_connected_at: string | null; gmail_last_scan_at: string | null;
   last_import_at: string | null; security_checklist: Record<string, boolean>; score: number | null; provider: Provider; imap_host: string | null;
-  source: "manual" | "found";
+  source: "manual" | "found"; created_at: string;
 }
 
 /** Each kind of mailbox: how BEraced reads it, and where its own security settings live. */
@@ -162,7 +162,11 @@ export default function EmailAccounts() {
 
   // add the other addresses found in the password list (once each; never one the user removed)
   const adding_ = useRef(false);
-  const [skippedForLimit, setSkippedForLimit] = useState(0);
+  // the plan's limit applies to using addresses, not listing them: added by hand first, then found ones, oldest first
+  // (the same order as email_account_in_plan() in the database, which enforces it)
+  const ordered = [...(q.data ?? [])].sort((a, b) => Number(a.source === "found") - Number(b.source === "found") || a.created_at.localeCompare(b.created_at) || a.id.localeCompare(b.id));
+  const inPlan = new Set(limit == null ? ordered.map((g) => g.id) : ordered.slice(0, limit).map((g) => g.id));
+  const over = (q.data?.length ?? 0) - inPlan.size;
   useEffect(() => {
     if (adding_.current || !q.data || !logins.data || !ignored.data || !profile?.id) return;
     const found = otherAddresses(logins.data, known, ignored.data.ignored_addresses ?? []);
@@ -170,17 +174,13 @@ export default function EmailAccounts() {
     adding_.current = true;
     (async () => {
       let added = 0;
-      let left = limit != null ? Math.max(0, limit - q.data!.length) : Infinity;
+      // every address is listed; the plan decides how many BEraced works on (inPlan below)
       for (const [i, f] of found.entries()) {
-        if (left <= 0) break;
         const { error } = await supabase.from("google_accounts").insert({
           user_id: profile.id, label: f.email, email: f.email, color: COLORS[(q.data!.length + i) % COLORS.length], provider: providerFor(f.email), source: "found",
         });
-        if (error) { if (/plan allows/i.test(error.message)) break; continue; }
-        added++;
-        left--;
+        if (!error) added++;
       }
-      setSkippedForLimit(found.length - added);
       if (added) {
         toast.success(`Added ${added} email address${added === 1 ? "" : "es"} found in your passwords`);
         qc.invalidateQueries({ queryKey: ["google_accounts"] });
@@ -203,12 +203,30 @@ export default function EmailAccounts() {
 
   return (
     <div>
-      <PageHeader title="Email accounts" subtitle={`Add each email address you sign up to things with: Gmail, Outlook, Yahoo, iCloud or any other. Each gets its own security score. ${limit != null ? `Your plan allows ${limit}; you have ${usage.data?.google_accounts ?? 0}.` : ""}`}
+      <PageHeader title="Email accounts" subtitle={`Add each email address you sign up to things with: Gmail, Outlook, Yahoo, iCloud or any other. Each gets its own security score. ${limit != null ? `Your plan covers ${limit}; you have ${q.data?.length ?? 0}.` : ""}`}
         actions={<AddAccount open={adding} onOpenChange={setAdding} />} />
-      {limit != null && (usage.data?.google_accounts ?? 0) >= limit && <p className="mb-4 text-sm">Need more? <Link to="/billing" className="underline">Upgrade your plan</Link>.</p>}
-      {skippedForLimit > 0 && <p className="mb-4 rounded-lg border bg-amber-50 p-3 text-sm">Your passwords use {skippedForLimit} more email address{skippedForLimit === 1 ? "" : "es"} that your plan has no room for. <Link to="/billing" className="underline">Upgrade</Link> to add them.</p>}
+      {limit != null && !over && (usage.data?.google_accounts ?? 0) >= limit && <p className="mb-4 text-sm">Need more? <Link to="/billing" className="underline">Upgrade your plan</Link>.</p>}
+      {over > 0 && (
+        <div className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-amber-300 bg-amber-50 p-4 text-sm">
+          <div><div className="font-medium">You have {q.data?.length} email addresses. Your plan covers {limit}.</div>
+            <div className="text-muted-foreground">BEraced shows them all, but imports passwords, reads mail and checks accounts only for the {limit} your plan covers. Upgrade to use the other {over}.</div></div>
+          <Button asChild><Link to="/billing">Upgrade to use all {q.data?.length}</Link></Button>
+        </div>
+      )}
       <div className="space-y-4">
-        {q.data?.map((g) => (
+        {ordered.map((g) => !inPlan.has(g.id) ? (
+          <div key={g.id} className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-dashed bg-muted/30 p-4" style={{ borderLeft: `4px solid ${g.color}` }}>
+            <div>
+              <div className="font-medium text-muted-foreground">{g.email ?? g.label}</div>
+              <div className="text-xs text-muted-foreground">{g.source === "found" ? `Found in your passwords: ${(logins.data ?? []).filter((l) => (l.username ?? "").trim().toLowerCase() === g.email?.toLowerCase()).length} accounts use it. ` : ""}Over your plan's limit of {limit}: not imported, read or checked.</div>
+            </div>
+            <div className="flex gap-2">
+              <Button size="sm" asChild><Link to="/billing">Upgrade to use it</Link></Button>
+              <Confirm destructive trigger={<Button variant="ghost" size="sm" aria-label={`Remove ${g.label}`}><Trash2 className="h-4 w-4" /></Button>}
+                title={`Remove ${g.label} from BEraced?`} body="It won't be added again." confirm="Remove" onConfirm={() => remove.mutate(g)} />
+            </div>
+          </div>
+        ) : (
           <div key={g.id} className="rounded-lg border bg-card p-4" style={{ borderLeft: `4px solid ${g.color}` }}>
             <div className="flex flex-wrap items-start justify-between gap-3">
               <div>
