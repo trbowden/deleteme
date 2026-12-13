@@ -224,7 +224,8 @@ export class SiteRun extends WorkflowEntrypoint<Env, Params> {
     }
     const steps = job.steps;
 
-    const sessionId = await step.do("open browser", async () => {
+    // more checks now run side by side: if Cloudflare's browsers are all busy, wait and try again
+    const sessionId = await step.do("open browser", { retries: { limit: 8, delay: "30 seconds", backoff: "exponential" }, timeout: "2 minutes" }, async () => {
       const browser = await puppeteer.launch(env.BROWSER, { keep_alive: KEEP_ALIVE_MS });
       const sid = browser.sessionId();
       if ((await browser.pages()).length === 0) await browser.newPage();

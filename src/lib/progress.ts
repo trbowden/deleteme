@@ -31,7 +31,7 @@ export const OUTCOME_WORDS: Record<Outcome, string> = {
 };
 
 /** BEraced starts a few checks every five minutes (see jobs/index.ts signInChecks). */
-export const CHECKS_PER_TICK = 3;
+export const CHECKS_PER_TICK = 10;
 export const TICK_MINUTES = 5;
 
 export function summarize(rows: WorkRow[], batchAt: string | null, now = Date.now()) {

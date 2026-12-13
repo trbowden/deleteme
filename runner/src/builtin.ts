@@ -69,7 +69,8 @@ async function typeInto(page: Page, selector: string, value: string, allowed: st
 }
 
 /** Signs in once: the saved recipe first, then the toolbox. The password is sent at most once. */
-async function signIn(page: Page, job: Job): Promise<SignInResult> {
+async function signIn(page: Page, job: Job, say: (t: string) => Promise<void>): Promise<SignInResult> {
+  const site = job.site.name;
   const allowed = job.allowed_domain;
   const moves: string[] = [];
   let recipeFailed = false;
@@ -78,6 +79,7 @@ async function signIn(page: Page, job: Job): Promise<SignInResult> {
   // 1. the recipe BEraced already learned for this site
   if (job.steps.length) {
     moves.push("recipe");
+    await say(`Using the sign-in steps BEraced already knows for ${site}`);
     let typedPassword = false;
     let ok = true;
     for (const s of job.steps) {
@@ -104,6 +106,7 @@ async function signIn(page: Page, job: Job): Promise<SignInResult> {
   let entry = job.start_url;
   const linksTried = new Set<string>();
   const framesTried = new Set<string>();
+  await say(`Opening ${new URL(job.start_url).hostname}`);
   if (!(await go(page, job.start_url, allowed))) moves.push("start_failed");
   let state = await scan(page).catch(() => null);
   for (let n = 0; n < 16 && Date.now() < deadline; n++) {
@@ -113,6 +116,7 @@ async function signIn(page: Page, job: Job): Promise<SignInResult> {
     if (state.cookie && !cookie) {
       cookie = state.cookie;
       moves.push("cookies");
+      await say(`Closing ${site}'s cookie notice`);
       await click(page, state.cookie);
       await sleep(800);
       state = null;
@@ -129,6 +133,7 @@ async function signIn(page: Page, job: Job): Promise<SignInResult> {
     if (frame) {
       framesTried.add(frame);
       moves.push("frame");
+      await say("Opening the sign-in box inside the page");
       foundBy = "frame";
       entry = frame;
       await go(page, frame, allowed);
@@ -139,6 +144,7 @@ async function signIn(page: Page, job: Job): Promise<SignInResult> {
     if (link) {
       linksTried.add(link.selector);
       moves.push("signin_link");
+      await say(`Following ${site}'s own sign-in link`);
       foundBy = "signin_link";
       if (link.href) await go(page, link.href, allowed);
       else await click(page, link.selector);
@@ -150,6 +156,7 @@ async function signIn(page: Page, job: Job): Promise<SignInResult> {
     const m = order[mi++];
     if (!m) break;
     moves.push(m.name);
+    await say(`Looking for the sign-in page at ${new URL(m.url).hostname}${new URL(m.url).pathname === "/" ? "" : new URL(m.url).pathname}`);
     foundBy = m.name;
     entry = m.url;
     if (!(await go(page, m.url, allowed))) { state = { ...state, user: null, pass: null, frames: [], signInLinks: [] }; continue; }
@@ -168,10 +175,12 @@ async function signIn(page: Page, job: Job): Promise<SignInResult> {
   const job2 = job;
   const userSel = state.user;
   let nextSel: string | null = null;
-  if (userSel) await typeInto(page, userSel, job2.username, allowed);
+  await say(`Found ${site}'s sign-in form`);
+  if (userSel) { await say("Entering your email or username"); await typeInto(page, userSel, job2.username, allowed); }
   if (!state.pass) {
     nextSel = state.next;
     moves.push(nextSel ? "next" : "enter");
+    await say("Going on to the password page");
     if (nextSel) await click(page, nextSel);
     else await Promise.all([page.waitForNetworkIdle({ idleTime: 800, timeout: 20_000 }).catch(() => null), page.keyboard.press("Enter")]);
     for (let k = 0; k < 6; k++) {
@@ -188,6 +197,7 @@ async function signIn(page: Page, job: Job): Promise<SignInResult> {
   // 4. the password, sent once
   const passSel = state.pass;
   const submitSel = state.submit;
+  await say("Entering your saved password (sent once)");
   await typeInto(page, passSel, job2.password, allowed);
   if (submitSel) await click(page, submitSel);
   else await Promise.all([page.waitForNetworkIdle({ idleTime: 800, timeout: 20_000 }).catch(() => null), page.keyboard.press("Enter")]);
@@ -200,6 +210,7 @@ async function signIn(page: Page, job: Job): Promise<SignInResult> {
     kind = after ? classify(after, true) : "unclear";
   }
   if (kind === "password_form" || kind === "other") kind = "unclear";
+  await say(kind === "signed_in" ? `Signed in to ${site}` : kind === "password_refused" ? `${site} refused the saved password` : kind === "needs_code" ? `${site} asked for a sign-in code` : `Checking what ${site} answered`);
   const learned = kind === "signed_in" || kind === "needs_code"
     ? learnedSteps({ url: entry, cookie, user: userSel, next: userSel && nextSel ? nextSel : null, pass: passSel, submit: submitSel })
     : [];
@@ -207,7 +218,7 @@ async function signIn(page: Page, job: Job): Promise<SignInResult> {
 }
 
 /** Reads a few account pages after signing in. Opens links only; never clicks anything. */
-async function lookAround(page: Page, job: Job): Promise<Findings> {
+async function lookAround(page: Page, job: Job, say: (t: string) => Promise<void> = async () => {}): Promise<Findings> {
   const allowed = job.allowed_domain;
   const pages: PageState[] = [];
   const first = await scan(page).catch(() => null);
@@ -216,6 +227,7 @@ async function lookAround(page: Page, job: Job): Promise<Findings> {
   const queue = first ? settingsLinks(first, allowed) : [];
   const seen = new Set<string>(queue);
   for (let i = 0; i < queue.length && i < 6 && Date.now() < deadline; i++) {
+    await say(`Reading ${new URL(queue[i]).pathname.replace(/\/$/, "") || "the account page"}`);
     if (!(await go(page, queue[i], allowed))) continue;
     const st = await scan(page).catch(() => null);
     if (!st) continue;
@@ -255,13 +267,23 @@ async function report(h: Helpers, job: Job, r: SignInResult, f: Findings | null,
   await h.finish("done", undefined, { kind: "check_report", at: new Date().toISOString(), note: taught ? "taught by you" : "built-in" });
 }
 
+/** Tells the user what the robot is doing right now (shown live on the Dashboard). Never holds a secret. */
+function say(h: Helpers) {
+  let last = 0;
+  return async (text: string) => {
+    if (Date.now() - last < 1500) await sleep(1500 - (Date.now() - last)); // readable, not a blur
+    last = Date.now();
+    await h.call("runner_update", { run_item_id: h.id, current_step: text.slice(0, 200) }).catch(() => null);
+  };
+}
+
 export async function builtinRun(h: Helpers, job: Job) {
   await h.step.do("tell", () => h.call("runner_update", { run_item_id: h.id, current_step: `Finding ${job.site.name}'s sign-in page` }).then(() => true));
   const r = await h.step.do("sign in", { retries: { limit: 0, delay: "1 second" }, timeout: "5 minutes" }, async () => {
     const { browser, page } = await h.attach(h.sessionId);
     try {
       await page.setViewport({ width: 1280, height: 800 });
-      return await signIn(page, await h.getJob());
+      return await signIn(page, await h.getJob(), say(h));
     } catch (e) {
       return { kind: "unreachable" as Outcome, moves: [], found_by: null, learned: [], recipe_failed: false, url: (e as Error).message.slice(0, 200) };
     } finally {
@@ -274,7 +296,7 @@ export async function builtinRun(h: Helpers, job: Job) {
     f = await h.step.do("look around", { retries: { limit: 0, delay: "1 second" }, timeout: "3 minutes" }, async () => {
       const { browser, page } = await h.attach(h.sessionId);
       try {
-        return await lookAround(page, job);
+        return await lookAround(page, job, say(h));
       } finally {
         browser.disconnect();
       }
@@ -353,7 +375,7 @@ export async function teachRun(h: Helpers, job: Job) {
     f = await h.step.do("look around", { retries: { limit: 0, delay: "1 second" }, timeout: "3 minutes" }, async () => {
       const { browser, page } = await h.attach(h.sessionId);
       try {
-        return await lookAround(page, job);
+        return await lookAround(page, job, say(h));
       } finally {
         browser.disconnect();
       }
