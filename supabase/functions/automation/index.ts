@@ -396,10 +396,11 @@ serve(async (req, body) => {
     if (!(await checksAllowed(admin, user.id))) throw new HttpError(403, "Sign-in checks are switched off for now");
     // a new round for the progress view, unless one is still going
     const { count: left } = await admin.from("accounts").select("id", { count: "exact", head: true }).eq("user_id", user.id).eq("sign_in_check_due", true);
-    // accounts never checked, and checks that failed (they run again); banks, brokers and government
-    // sites are left for the user to start by hand (isSensitiveSite)
+    // accounts never checked, checks that failed, and checks from before the robot looked for a way to close
+    // (2026-12-13: no "close" in the report); banks, brokers and government sites are left for the user to
+    // start by hand (isSensitiveSite)
     const { data: cands, error } = await admin.from("accounts").select("id, domain, site_name").eq("user_id", user.id).eq("has_password", true)
-      .or("sign_in_checked_at.is.null,sign_in_check->>failed.eq.true").not("status", "in", "(done,deactivated,ignored,site_gone)").limit(5000);
+      .or("sign_in_checked_at.is.null,sign_in_check->>failed.eq.true,sign_in_check->close.is.null").not("status", "in", "(done,deactivated,ignored,site_gone)").limit(5000);
     if (error) throw error;
     const ids = (cands ?? []).filter((a) => !isSensitiveSite(a.domain, a.site_name)).map((a) => a.id as string);
     for (let i = 0; i < ids.length; i += 200) {
