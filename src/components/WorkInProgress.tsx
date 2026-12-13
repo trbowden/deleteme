@@ -3,19 +3,23 @@
  * view, so the user sees what BEraced is doing and what it has found. Full on the Dashboard, compact
  * on Accounts. Refreshes every 10 seconds while anything is queued or running.
  */
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { useQueryClient } from "@tanstack/react-query";
 import { formatDistanceToNow } from "date-fns";
-import { Activity, Bot, CheckCircle2, Globe, KeyRound, Pause, Play, Trash2 } from "lucide-react";
+import { Activity, BookOpen, Bot, CheckCircle2, Clock, Globe, KeyRound, Loader2, Pause, Play, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { RequireTwoStep } from "@/components/RequireTwoStep";
 import { supabase, useRows, useSave } from "@/hooks/useDb";
 import { fn } from "@/integrations/supabase/client";
-import { OUTCOME_WORDS, outcomeOf, summarize, timeLeft, type Outcome, type WorkRow } from "@/lib/progress";
+import { CHECKS_PER_TICK, outcomeOf, summarize, timeLeft, type Outcome, type WorkRow } from "@/lib/progress";
 
-interface Live { id: string; status: string; current_step: string | null; accounts: { site_name: string } | null }
+interface Live { id: string; status: string; current_step: string | null; started_at: string | null; queued_at: string; accounts: { site_name: string; domain: string } | null }
+interface Ev { id: number; kind: string; message: string; created_at: string; account_id: string | null }
+
+/** A hand check takes about this long a site: find the sign-in page, sign in, look through the settings. */
+const HAND_MINUTES = 5;
 
 const CHIP: Record<Outcome, string> = {
   can_delete: "bg-emerald-100 text-emerald-800", signed_in: "bg-sky-100 text-sky-800", password_refused: "bg-amber-100 text-amber-800",
@@ -33,7 +37,11 @@ export function useWork() {
   const rows = useRows<WorkRow[]>(["accounts", "work"], () => supabase.from("my_accounts")
     .select("id,site_name,domain,has_password,password_checked_at,site_check_due,sign_in_check_due,sign_in_check,sign_in_checked_at").limit(5000));
   const live = useRows<Live[]>(["run_items", "work"], () => supabase.from("run_items")
-    .select("id,status,current_step,accounts(site_name)").eq("action", "sign_in_check").in("status", ["queued", "running"]).order("queued_at").limit(5) as unknown as PromiseLike<{ data: Live[] | null; error: { message: string } | null }>);
+    .select("id,status,current_step,started_at,queued_at,accounts(site_name,domain)").eq("action", "sign_in_check").in("status", ["queued", "running"]).order("queued_at").limit(12) as unknown as PromiseLike<{ data: Live[] | null; error: { message: string } | null }>);
+  // what the robot is doing, as it reports it (runner/src/builtin.ts say())
+  const events = useRows<Ev[]>(["account_events", "work"], () => supabase.from("account_events")
+    .select("id,kind,message,created_at,account_id").in("kind", ["run_step", "check_report", "run_queued"]).order("created_at", { ascending: false }).limit(14));
+  const learned = useRows<{ id: string }[]>(["recipes", "sign-in-learned"], () => supabase.from("recipes").select("id").eq("action", "sign_in_check").eq("status", "active"));
   const s = summarize(rows.data ?? [], profile.data?.sign_in_batch_at ?? null);
   const paused = Boolean(profile.data?.sign_in_checks_paused);
   const busy = s.queued + s.sitesQueued + (live.data?.length ?? 0) > 0;
@@ -43,14 +51,18 @@ export function useWork() {
     const t = setInterval(() => {
       qc.invalidateQueries({ queryKey: ["accounts", "work"] });
       qc.invalidateQueries({ queryKey: ["run_items", "work"] });
-    }, 10000);
+      qc.invalidateQueries({ queryKey: ["account_events", "work"] });
+    }, 5000);
     return () => clearInterval(t);
   }, [busy, qc]);
-  return { s, paused, busy, live: live.data ?? [], loaded: Boolean(rows.data) };
+  const nextUp = (rows.data ?? []).filter((r) => r.sign_in_check_due).slice(0, 6).map((r) => r.site_name);
+  return { s, paused, busy, live: live.data ?? [], events: events.data ?? [], learned: learned.data?.length ?? 0, nextUp, loaded: Boolean(rows.data) };
 }
 
 export function WorkInProgress({ variant = "full" }: { variant?: "full" | "compact" }) {
-  const { s, paused, live } = useWork();
+  const { s, paused, live, events, learned, nextUp } = useWork();
+  const [, tick] = useState(0);
+  useEffect(() => { const t = setInterval(() => tick((n) => n + 1), 1000); return () => clearInterval(t); }, []);
   const pause = useSave(async (p: boolean) => {
     await fn("automation", { action: "check_pause", paused: p });
     toast.success(p ? "Paused. Nothing new starts until you resume." : "Resumed. BEraced picks up where it left off.");
@@ -71,7 +83,8 @@ export function WorkInProgress({ variant = "full" }: { variant?: "full" | "compa
 
   const bar = (
     <div className="mt-3 h-2.5 w-full overflow-hidden rounded-full bg-muted">
-      <div className={`h-full rounded-full transition-all ${paused ? "bg-amber-400" : "bg-emerald-500"}`} style={{ width: `${Math.max(active ? 2 : 0, s.pct)}%` }} />
+      <div className={`h-full rounded-full transition-all duration-700 ${paused ? "bg-amber-400" : "bg-emerald-500"}`}
+        style={{ width: `${Math.max(active ? 2 : 0, s.pct)}%`, ...(active && !paused ? { backgroundImage: "linear-gradient(45deg,rgba(255,255,255,.25) 25%,transparent 25%,transparent 50%,rgba(255,255,255,.25) 50%,rgba(255,255,255,.25) 75%,transparent 75%)", backgroundSize: "1rem 1rem", animation: "beraced-stripes 1s linear infinite" } : {}) }} />
     </div>
   );
 
@@ -98,7 +111,7 @@ export function WorkInProgress({ variant = "full" }: { variant?: "full" | "compa
           </div>
           <h2 className="mt-1 text-lg font-semibold">{headline}</h2>
           <p className="text-sm text-muted-foreground">
-            {active && !paused && `It signs in to a few accounts every five minutes, looks through the settings and changes nothing. ${s.queued} to go, ${timeLeft(s.minutesLeft)} left. You can close this page.`}
+            {active && !paused && `BEraced is signing in to up to ${CHECKS_PER_TICK} of your accounts at once, reading their settings and changing nothing. ${s.queued} to go, ${timeLeft(s.minutesLeft)} left. You can close this page; it keeps working.`}
             {active && paused && `${s.queued} accounts are waiting. Nothing new starts until you resume.`}
             {!active && s.lastResultAt && `Finished ${formatDistanceToNow(new Date(s.lastResultAt), { addSuffix: true })}.`}
           </p>
@@ -110,38 +123,33 @@ export function WorkInProgress({ variant = "full" }: { variant?: "full" | "compa
       </div>
       {bar}
 
-      <div className="mt-4 grid gap-3 md:grid-cols-3">
-        <div className="rounded-lg border bg-card p-3">
-          <div className="text-xs text-muted-foreground">BEraced can delete for you</div>
-          <div className="flex items-center gap-2 text-2xl font-semibold text-emerald-700"><Trash2 className="h-5 w-5" />{s.tally.can_delete}</div>
-          <div className="text-xs text-muted-foreground">accounts it signed in to and found a way to close</div>
-        </div>
-        <div className="rounded-lg border bg-card p-3">
-          <div className="text-xs text-muted-foreground">Signed in and checked</div>
-          <div className="flex items-center gap-2 text-2xl font-semibold"><CheckCircle2 className="h-5 w-5 text-sky-600" />{found}</div>
-          <div className="text-xs text-muted-foreground">your saved password still works there</div>
-        </div>
-        <div className="rounded-lg border bg-card p-3">
-          <div className="text-xs text-muted-foreground">Worth a look</div>
-          <div className="flex items-center gap-2 text-2xl font-semibold text-amber-700"><KeyRound className="h-5 w-5" />{s.tally.password_refused + s.tally.needs_you}</div>
-          <div className="text-xs text-muted-foreground">password refused, or the site asked for a code</div>
-        </div>
+      <style>{"@keyframes beraced-stripes{from{background-position:1rem 0}to{background-position:0 0}}"}</style>
+      <div className="mt-4 grid grid-cols-2 gap-3 md:grid-cols-6">
+        <Tile icon={<CheckCircle2 className="h-4 w-4 text-sky-600" />} label="Accounts checked" value={s.done} sub={`of ${s.total || s.done}`} />
+        <Tile icon={<Bot className="h-4 w-4 text-emerald-600" />} label="Signed in" value={found} sub="password still works" />
+        <Tile icon={<Trash2 className="h-4 w-4 text-emerald-700" />} label="Can delete for you" value={s.tally.can_delete} sub="a way to close found" tone="text-emerald-700" />
+        <Tile icon={<KeyRound className="h-4 w-4 text-amber-600" />} label="Worth a look" value={s.tally.password_refused + s.tally.needs_you} sub="refused, or needs you" tone="text-amber-700" />
+        <Tile icon={<Clock className="h-4 w-4 text-violet-600" />} label="Your time saved" value={hours(s.done * HAND_MINUTES)} sub={`about ${HAND_MINUTES} min a site by hand`} />
+        <Tile icon={<BookOpen className="h-4 w-4 text-slate-600" />} label="Sites BEraced knows" value={learned} sub="learned sign-ins, shared" />
       </div>
 
-      <div className="mt-4 grid gap-4 md:grid-cols-2">
-        <div>
-          <h3 className="mb-2 text-sm font-medium">Now checking</h3>
+      <div className="mt-4 grid gap-4 lg:grid-cols-3">
+        <div className="lg:col-span-1">
+          <h3 className="mb-2 flex items-center gap-2 text-sm font-medium">Working right now {running.length > 0 && <span className="rounded-full bg-emerald-100 px-2 text-xs text-emerald-800">{running.length} at once</span>}</h3>
           {running.length ? (
-            <ul className="space-y-1.5 text-sm">
+            <ul className="space-y-2 text-sm">
               {running.map((r) => (
-                <li key={r.id} className="flex items-start gap-2">
-                  <Bot className="mt-0.5 h-4 w-4 animate-pulse text-emerald-600" />
-                  <span><span className="font-medium">{r.accounts?.site_name ?? "An account"}</span>
-                    {r.current_step && <span className="text-muted-foreground">: {r.current_step}</span>}</span>
+                <li key={r.id} className="rounded-md border bg-card p-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="flex items-center gap-2 font-medium"><Loader2 className="h-3.5 w-3.5 animate-spin text-emerald-600" />{r.accounts?.site_name ?? "An account"}</span>
+                    <span className="text-xs tabular-nums text-muted-foreground">{elapsed(r.started_at ?? r.queued_at)}</span>
+                  </div>
+                  <div className="mt-0.5 truncate text-xs text-muted-foreground">{r.current_step ?? "Starting a private browser"}</div>
                 </li>
               ))}
             </ul>
-          ) : <p className="text-sm text-muted-foreground">{active ? (paused ? "Nothing while paused." : "The next few start within five minutes.") : "Nothing right now."}</p>}
+          ) : <p className="text-sm text-muted-foreground">{active ? (paused ? "Nothing while paused." : "The next group starts within five minutes.") : "Nothing right now."}</p>}
+          {active && !paused && nextUp.length > 0 && <p className="mt-2 text-xs text-muted-foreground">Next up: {nextUp.join(", ")}{s.queued > nextUp.length ? ` and ${s.queued - nextUp.length} more` : ""}.</p>}
           <div className="mt-3 flex flex-wrap gap-1.5">
             {(Object.keys(s.tally) as Outcome[]).filter((k) => s.tally[k]).map((k) => (
               <span key={k} className={`rounded-full px-2 py-0.5 text-xs ${CHIP[k]}`}>{s.tally[k]} {CHIP_LABEL[k]}</span>
@@ -155,6 +163,20 @@ export function WorkInProgress({ variant = "full" }: { variant?: "full" | "compa
           )}
         </div>
         <div>
+          <h3 className="mb-2 text-sm font-medium">Live activity</h3>
+          {events.length ? (
+            <ol className="relative space-y-1.5 border-l pl-3 text-sm">
+              {events.map((e, i) => (
+                <li key={e.id} className={i === 0 && active ? "animate-in fade-in" : ""}>
+                  <span className={`absolute -left-1 mt-1.5 h-2 w-2 rounded-full ${e.kind === "check_report" ? "bg-emerald-500" : "bg-slate-300"}`} />
+                  <span className={e.kind === "check_report" ? "font-medium" : ""}>{e.message}</span>
+                  <span className="ml-1 text-xs text-muted-foreground">{ago(e.created_at)}</span>
+                </li>
+              ))}
+            </ol>
+          ) : <p className="text-sm text-muted-foreground">Each step BEraced takes shows here as it happens.</p>}
+        </div>
+        <div>
           <h3 className="mb-2 text-sm font-medium">Latest results</h3>
           {s.recent.length ? (
             <ul className="divide-y rounded-lg border bg-card text-sm">
@@ -162,8 +184,8 @@ export function WorkInProgress({ variant = "full" }: { variant?: "full" | "compa
                 const o = outcomeOf(r.sign_in_check!);
                 return (
                   <li key={r.id} className="flex items-center justify-between gap-2 px-3 py-1.5">
-                    <Link to={`/accounts/${r.id}`} className="truncate hover:underline"><span className="font-medium">{r.site_name}</span> <span className="text-muted-foreground">{OUTCOME_WORDS[o]}</span></Link>
-                    <span className="shrink-0 text-xs text-muted-foreground">{r.sign_in_checked_at ? formatDistanceToNow(new Date(r.sign_in_checked_at), { addSuffix: true }) : ""}</span>
+                    <Link to={`/accounts/${r.id}`} className="min-w-0 truncate hover:underline"><span className="font-medium">{r.site_name}</span> <span className={`ml-1 rounded-full px-1.5 py-0.5 text-xs ${CHIP[o]}`}>{CHIP_LABEL[o]}</span></Link>
+                    <span className="shrink-0 text-xs text-muted-foreground">{r.sign_in_checked_at ? ago(r.sign_in_checked_at) : ""}</span>
                   </li>
                 );
               })}
@@ -174,4 +196,32 @@ export function WorkInProgress({ variant = "full" }: { variant?: "full" | "compa
       </div>
     </section>
   );
+}
+
+function Tile({ icon, label, value, sub, tone = "" }: { icon: React.ReactNode; label: string; value: React.ReactNode; sub: string; tone?: string }) {
+  return (
+    <div className="rounded-lg border bg-card p-3">
+      <div className="flex items-center gap-1.5 text-xs text-muted-foreground">{icon}{label}</div>
+      <div className={`mt-1 text-2xl font-semibold tabular-nums ${tone}`}>{value}</div>
+      <div className="text-xs text-muted-foreground">{sub}</div>
+    </div>
+  );
+}
+
+function hours(minutes: number): string {
+  if (minutes < 60) return `${minutes} min`;
+  const h = minutes / 60;
+  return `${h < 10 ? h.toFixed(1) : Math.round(h)} h`;
+}
+
+function elapsed(from: string): string {
+  const s = Math.max(0, Math.floor((Date.now() - new Date(from).getTime()) / 1000));
+  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
+}
+
+function ago(at: string): string {
+  const s = Math.max(0, Math.floor((Date.now() - new Date(at).getTime()) / 1000));
+  if (s < 60) return `${s}s ago`;
+  if (s < 3600) return `${Math.floor(s / 60)}m ago`;
+  return formatDistanceToNow(new Date(at), { addSuffix: true });
 }

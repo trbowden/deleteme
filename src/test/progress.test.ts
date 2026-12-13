@@ -14,7 +14,7 @@ describe("progress", () => {
       row({ sign_in_checked_at: "2026-12-01T21:00:00Z", sign_in_check: check({}) as never }), // an earlier round
       row({ site_check_due: true, password_checked_at: null }),
     ], "2026-12-12T19:00:00Z");
-    expect(s).toMatchObject({ queued: 4, done: 2, total: 6, pct: 33, minutesLeft: 10, sitesQueued: 1, passwordsQueued: 1 });
+    expect(s).toMatchObject({ queued: 4, done: 2, total: 6, pct: 33, minutesLeft: 5, sitesQueued: 1, passwordsQueued: 1 });
     expect(s.tally).toMatchObject({ can_delete: 1, password_refused: 1 });
     expect(s.recent[0].sign_in_checked_at).toBe("2026-12-12T21:00:00Z");
   });

@@ -79,15 +79,21 @@ async function siteChecks(admin: SupabaseClient, t0: number): Promise<number> {
   return n;
 }
 
-// Sign-in checks the user queued ("Let BEraced check all my accounts"): a few per tick, spaced a
-// minute apart, after the account's site check (a gone or insecure site isn't signed in to).
+// Sign-in checks the user queued ("Let BEraced check all my accounts"): up to 10 per tick, run side by
+// side (Tim, 2026-12-12: built-in checks cost no Claude, so the old 3-a-minute pace is gone), after the
+// account's site check (a gone or insecure site isn't signed in to).
+const CHECKS_PER_TICK = 10;
 async function signInChecks(admin: SupabaseClient): Promise<number> {
   // users who pressed Pause keep their queue but start nothing
   const { data: due } = await admin.from("accounts").select("id, user_id, domain, site_name, site_check, site_check_due, profiles!inner(sign_in_checks_paused)")
-    .eq("sign_in_check_due", true).eq("profiles.sign_in_checks_paused", false).order("updated_at").limit(10);
+    .eq("sign_in_check_due", true).eq("profiles.sign_in_checks_paused", false).order("updated_at").limit(40);
+  // never more than CHECKS_PER_TICK browsers at once: count the checks still working
+  const { count: busy } = await admin.from("run_items").select("id", { count: "exact", head: true })
+    .eq("action", "sign_in_check").eq("mode", "builtin").in("status", ["queued", "running"]);
+  const slots = Math.max(0, CHECKS_PER_TICK - (busy ?? 0));
   let n = 0;
   for (const a of due ?? []) {
-    if (n >= 3) break;
+    if (n >= slots) break;
     if (isSensitiveSite(a.domain, a.site_name)) {
       // banks, brokers and government sites only when the user starts the check themselves
       await admin.from("accounts").update({ sign_in_check_due: false }).eq("id", a.id);
@@ -97,7 +103,8 @@ async function signInChecks(admin: SupabaseClient): Promise<number> {
     // sign-in checks switched off in Admin: keep the queue and start nothing
     if (!(await checksAllowed(admin, a.user_id))) continue;
     try {
-      const r = await startSignInCheck(admin, a.user_id, a.id, { delaySeconds: n * 60 });
+      // a few seconds apart, so the browsers don't all start in the same second
+      const r = await startSignInCheck(admin, a.user_id, a.id, { delaySeconds: n * 5 });
       if (r.ok) n++;
     } catch (e) {
       console.error("sign-in check", a.id, (e as Error).message);
