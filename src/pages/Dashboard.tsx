@@ -23,7 +23,7 @@ interface GA { id: string; last_import_at: string | null; gmail_connected_at: st
 export const CLEAN_FIELDS = "id,site_name,domain,username,status,chosen_action,compromised,reused_count,weak,breaches,last_used_at,in_use,site_check,sign_in_check,found_in_mail_at,sign_in_checked_at";
 
 export default function Dashboard() {
-  const gas = useRows<GA[]>(["google_accounts"], () => supabase.from("google_accounts").select("id,last_import_at,gmail_connected_at").order("created_at"));
+  const gas = useRows<GA[]>(["google_accounts", "today"], () => supabase.from("google_accounts").select("id,last_import_at,gmail_connected_at").order("created_at"));
   const accs = useRows<(CleanAccount & { sign_in_checked_at: string | null })[]>(["accounts", "clean"], () => supabase.from("my_accounts").select(CLEAN_FIELDS).limit(5000));
   const work = useWork();
   const sync = useRows<SyncAccount[]>(["accounts", "manager-sync"], () => supabase.from("accounts").select("id,site_name,domain,username,status,done_at,manager_synced_at,password_changed_at").limit(5000));
@@ -123,6 +123,12 @@ export default function Dashboard() {
       {/* the robot */}
       {imported && (
         <section className="mb-4">
+          {robotStarted && (
+            <div className="mb-2 flex flex-wrap items-center justify-between gap-3 rounded-lg border bg-card p-4">
+              <div><div className="font-medium">Check my accounts</div><div className="text-sm text-muted-foreground">BEraced signs in with your saved passwords and finds how to close each account. It re-checks accounts that didn't finish or were checked by the older robot. Free, changes nothing, banks and government sites are left for you.</div></div>
+              <RequireTwoStep what="sign in with your saved passwords"><Button onClick={() => checkAll.mutate(undefined)} disabled={checkAll.isPending || work.s.queued > 0}>{work.s.queued > 0 ? "Checking…" : "Start"}</Button></RequireTwoStep>
+            </div>
+          )}
           {!robotStarted ? (
             <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border bg-card p-4">
               <div><div className="font-medium">Let BEraced check your accounts</div><div className="text-sm text-muted-foreground">It signs in with your saved passwords, changes nothing, and finds how to close each account. Banks and government sites are left for you.</div></div>

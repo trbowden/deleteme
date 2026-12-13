@@ -44,7 +44,7 @@ export default function Requests() {
   const [open, setOpen] = useState<Req | null>(null);
   const reqs = useRows<Req[]>(["privacy_requests"], () =>
     supabase.from("privacy_requests").select("*, accounts(site_name, domain)").order("created_at", { ascending: false }));
-  const gas = useRows<GA[]>(["google_accounts"], () => supabase.from("google_accounts").select("id,label,email,gmail_connected_at,provider").order("created_at"));
+  const gas = useRows<GA[]>(["google_accounts", "requests"], () => supabase.from("google_accounts").select("id,label,email,gmail_connected_at,provider").order("created_at"));
   const rows = (reqs.data ?? []).filter((r) => filter === "all" || (filter === "open" ? !["answered", "closed"].includes(r.status) : r.status === filter));
   const overdue = (reqs.data ?? []).filter((r) => r.status === "overdue").length;
 
