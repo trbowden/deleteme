@@ -1,6 +1,7 @@
 // Vault: everything that touches stored passwords or the user's secrets.
 //   import          { google_account_id, logins: CsvLogin[] }   -> summary
 //   reveal          { account_id }                                -> { password }   (logged)
+//   manager_export  { account_ids }                               -> { logins }     changed passwords for the user's password manager (logged)
 //   set_password    { account_id, password }
 //   add_account     { site, url?, username, password?, google_account_id? }
 //   save_hibp_key   { key | null }
@@ -80,6 +81,7 @@ serve(async (req, body) => {
     const gaId = uuid(body.google_account_id, "Google account");
     const { data: ga } = await caller.db.from("google_accounts").select("id, label").eq("id", gaId).maybeSingle();
     if (!ga) throw new HttpError(404, "Google account not found");
+    if (!(await admin.rpc("email_account_in_plan", { p_id: gaId })).data) throw new HttpError(402, "This email address is over your plan's limit. Upgrade your plan to use it.");
     const logins = (Array.isArray(body.logins) ? body.logins : []) as CsvLogin[];
     if (!logins.length) throw new HttpError(400, "No logins in the file");
     if (logins.length > MAX_LOGINS) throw new HttpError(400, `At most ${MAX_LOGINS} logins per file`);
@@ -175,6 +177,22 @@ serve(async (req, body) => {
     const password = await decryptFor(keys, cred.password_ciphertext, credentialPurpose(accountId));
     await logEvent(admin, user.id, accountId, "vault_read", `You viewed the saved password for ${acc.site_name}`);
     return { password };
+  }
+
+  if (action === "manager_export") {
+    // the passwords BEraced changed, for the user to import into their password manager (aal2, logged)
+    const ids = (Array.isArray(body.account_ids) ? body.account_ids : []).slice(0, 2000).map((v: unknown) => uuid(v, "account"));
+    if (!ids.length) throw new HttpError(400, "No accounts chosen");
+    const { data: accs } = await caller.db.from("accounts").select("id, site_name, domain, url, username").in("id", ids);
+    const keys = await userKeys(admin, user.id);
+    const out: { name: string; url: string; username: string; password: string }[] = [];
+    for (const a of accs ?? []) {
+      const { data: cred } = await admin.from("credentials").select("password_ciphertext").eq("account_id", a.id).maybeSingle();
+      if (!cred) continue;
+      out.push({ name: a.site_name, url: a.url || `https://${a.domain}/`, username: a.username, password: await decryptFor(keys, cred.password_ciphertext, credentialPurpose(a.id)) });
+      await logEvent(admin, user.id, a.id, "vault_read", `You downloaded the new password for ${a.site_name} to update your password manager`);
+    }
+    return { logins: out };
   }
 
   if (action === "set_password") {

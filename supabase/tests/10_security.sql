@@ -280,3 +280,30 @@ begin
   delete from public.builtin_move_stats;
   if (select count(*) from public.app_settings where key = 'sign_in_checks') <> 1 then raise exception 'sign_in_checks setting missing'; end if;
 end $$;
+
+-- found addresses: the source is checked
+do $$
+declare gid uuid;
+begin
+  select id into gid from public.google_accounts where user_id = '00000000-0000-0000-0000-00000000000a' limit 1;
+  begin
+    update public.google_accounts set source = 'stolen' where id = gid;
+    raise exception 'bad source accepted';
+  exception when check_violation then null;
+  end;
+  update public.google_accounts set source = 'manual' where id = gid;
+end $$;
+
+-- found addresses are always listed; the plan limit decides which are used, addresses added by hand first
+do $$
+declare gid uuid; fid uuid; lim int; i int;
+begin
+  select id into gid from public.google_accounts where user_id = '00000000-0000-0000-0000-00000000000a' and source = 'manual' order by created_at limit 1;
+  lim := public.feature_limit('00000000-0000-0000-0000-00000000000a', 'google_accounts');
+  for i in 1..coalesce(lim, 1) + 2 loop
+    insert into public.google_accounts (user_id, label, email, source) values ('00000000-0000-0000-0000-00000000000a', 'f' || i, 'found' || i || '@example.org', 'found') returning id into fid;
+  end loop;
+  if not public.email_account_in_plan(gid) then raise exception 'the address added by hand lost its place to found ones'; end if;
+  if lim is not null and public.email_account_in_plan(fid) then raise exception 'an address past the plan limit counts as in plan'; end if;
+  delete from public.google_accounts where source = 'found' and user_id = '00000000-0000-0000-0000-00000000000a';
+end $$;

@@ -125,6 +125,7 @@ async function handle(req: Request, body: Record<string, unknown>): Promise<unkn
     const gaId = uuid(body.google_account_id, "email account");
     const { data: ga } = await caller.db.from("google_accounts").select("id, email, provider").eq("id", gaId).maybeSingle();
     if (!ga) throw new HttpError(404, "Email account not found");
+    if (!(await admin.rpc("email_account_in_plan", { p_id: gaId })).data) throw new HttpError(402, "This email address is over your plan's limit. Upgrade your plan to use it.");
     if (ga.provider === "microsoft") {
       if (!Deno.env.get("MICROSOFT_CLIENT_ID")) throw new HttpError(500, "Outlook connection isn't set up yet");
       const q = new URLSearchParams({
@@ -157,6 +158,7 @@ async function handle(req: Request, body: Record<string, unknown>): Promise<unkn
     const pass = typeof body.app_password === "string" ? body.app_password.replace(/\s+/g, "") : "";
     if (pass.length < 8 || pass.length > 200) throw new HttpError(400, "Paste the app password your email provider created");
     const { data: ga } = await caller.db.from("google_accounts").select("id, email, label, provider, imap_host").eq("id", gaId).maybeSingle();
+    if (!(await admin.rpc("email_account_in_plan", { p_id: gaId })).data) throw new HttpError(402, "This email address is over your plan's limit. Upgrade your plan to use it.");
     if (!ga) throw new HttpError(404, "Email account not found");
     if (!IMAP_PROVIDERS.includes(ga.provider as Provider)) throw new HttpError(400, "This mailbox connects by signing in, not with an app password");
     if (!ga.email) throw new HttpError(400, "Add the email address first");
