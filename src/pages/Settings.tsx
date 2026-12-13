@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
-import { toast } from "sonner";
+import { toast } from "@/lib/notes";
 import { ExternalLink } from "lucide-react";
 import { PageHeader } from "@/components/AppLayout";
 import { Confirm } from "@/components/Confirm";
@@ -207,7 +207,7 @@ export default function Settings() {
               <span className="font-medium text-foreground">Cost: $4.39 a month, billed yearly ($52.68), paid straight to Have I Been Pwned.</span>{" "}
               They charge for automatic checks, so you get your own key from them. BEraced adds nothing on top.
             </li>
-            <li>Already free without this: BEraced checks whether any of your saved passwords has leaked.</li>
+            <li>Without this, BEraced still checks whether any of your saved passwords has leaked.</li>
           </ul>
         </div>
         <Row label={profile.hibp_enabled ? "On" : "Off"} help={profile.hibp_enabled ? "Your key is stored encrypted and is only used for your own checks." : undefined}>

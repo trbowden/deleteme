@@ -1,7 +1,7 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { BrowserRouter, Navigate, Route, Routes, useLocation } from "react-router-dom";
 import type { ReactNode } from "react";
-import { Toaster } from "@/components/ui/sonner";
+import { NotesRoot } from "@/lib/notes";
 import { AuthProvider, useAuth } from "@/lib/auth";
 import { AppLayout } from "@/components/AppLayout";
 import Landing from "@/pages/Landing";
@@ -55,6 +55,8 @@ export default function App() {
     <QueryClientProvider client={queryClient}>
       <AuthProvider>
         <BrowserRouter>
+          <NotesRoot />
+          <div data-notes-page className="mx-auto max-w-3xl px-4 empty:hidden" />
           <Routes>
             <Route path="/" element={<Landing />} />
             <Route path="/signin" element={<SignIn />} />
@@ -92,7 +94,6 @@ export default function App() {
             <Route path="*" element={<Navigate to="/" replace />} />
           </Routes>
         </BrowserRouter>
-        <Toaster richColors position="top-right" />
       </AuthProvider>
     </QueryClientProvider>
   );

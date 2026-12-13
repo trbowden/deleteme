@@ -8,7 +8,7 @@ import { Link } from "react-router-dom";
 import { useQueryClient } from "@tanstack/react-query";
 import { formatDistanceToNow } from "date-fns";
 import { Activity, BookOpen, Bot, CheckCircle2, Clock, Globe, KeyRound, Loader2, Pause, Play, Trash2 } from "lucide-react";
-import { toast } from "sonner";
+import { toast } from "@/lib/notes";
 import { Button } from "@/components/ui/button";
 import { RequireTwoStep } from "@/components/RequireTwoStep";
 import { supabase, useRows, useSave } from "@/hooks/useDb";

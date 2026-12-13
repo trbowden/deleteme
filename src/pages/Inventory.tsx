@@ -1,6 +1,6 @@
 import { useMemo, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
-import { toast } from "sonner";
+import { toast } from "@/lib/notes";
 import { Bot, Globe, Search } from "lucide-react";
 import { PageHeader } from "@/components/AppLayout";
 import { WorkInProgress } from "@/components/WorkInProgress";

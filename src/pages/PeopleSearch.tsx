@@ -3,7 +3,7 @@
  * California's DROP for residents there. The user opts out on each site; BEraced keeps the list.
  */
 import { ExternalLink } from "lucide-react";
-import { toast } from "sonner";
+import { toast } from "@/lib/notes";
 import { PageHeader } from "@/components/AppLayout";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";

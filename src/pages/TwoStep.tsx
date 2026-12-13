@@ -3,7 +3,7 @@
 // and the QR code is always shown while setting up (with an "open the app" link for people on their phone).
 import { useEffect, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
-import { toast } from "sonner";
+import { toast } from "@/lib/notes";
 import { CheckCircle2, KeyRound, ShieldCheck, Smartphone } from "lucide-react";
 import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/lib/auth";
