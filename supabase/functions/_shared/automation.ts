@@ -4,6 +4,7 @@
 import type { SupabaseClient } from "npm:@supabase/supabase-js@2";
 import { notify } from "./notify.ts";
 import { logEvent } from "./events.ts";
+import { workDomain } from "./browser-agent.ts";
 
 export type AutoAction = "remove_data" | "export_data" | "change_password" | "delete_account";
 
@@ -125,31 +126,61 @@ export async function queueAutomation(
 /**
  * A sign-in check: the robot signs in, looks through the account's settings and reports what
  * BEraced could do there. It changes nothing, so it may run without the user watching (Tim,
- * 2026-12-11). Needs Claude, a saved password and a run left this month.
+ * 2026-12-11). Built in, no Claude (Tim, 2026-12-12): the runner's toolbox finds the sign-in form
+ * (runner/src/signin.ts); with teach, the user shows the way once in the live view. Needs a saved
+ * password and automated runs in the plan; built-in checks don't count against the monthly runs.
  */
-export async function startSignInCheck(admin: SupabaseClient, userId: string, accountId: string, opts: { delaySeconds?: number; watched?: boolean } = {}): Promise<QueueResult> {
-  const { data: account } = await admin.from("accounts").select("id, site_name, has_password, status, site_check")
+export async function startSignInCheck(admin: SupabaseClient, userId: string, accountId: string, opts: { delaySeconds?: number; watched?: boolean; teach?: boolean } = {}): Promise<QueueResult> {
+  const { data: account } = await admin.from("accounts").select("id, site_name, domain, has_password, status, site_check")
     .eq("id", accountId).eq("user_id", userId).maybeSingle();
-  await admin.from("accounts").update({ sign_in_check_due: false }).eq("id", accountId);
   if (!account) return { ok: false, reason: "Account not found" };
-  if (!account.has_password) return { ok: false, reason: `${account.site_name}: BEraced has no saved password to sign in with` };
+  if (!account.has_password) {
+    await admin.from("accounts").update({ sign_in_check_due: false }).eq("id", accountId);
+    return { ok: false, reason: `${account.site_name}: BEraced has no saved password to sign in with` };
+  }
   const verdict = (account.site_check as { verdict?: string } | null)?.verdict;
-  if (verdict && !["up", "moved"].includes(verdict)) return { ok: false, reason: `${account.site_name}: the site isn't in a state to sign in to` };
-  if (!(await claudeAllowed(admin, userId))) return { ok: false, reason: "Sign-in checks aren't available yet" };
-  if ((await monthlyRunsLeft(admin, userId)) <= 0) return { ok: false, reason: "You've used this month's automated runs" };
+  if (verdict && !["up", "moved"].includes(verdict)) {
+    await admin.from("accounts").update({ sign_in_check_due: false }).eq("id", accountId);
+    return { ok: false, reason: `${account.site_name}: the site isn't in a state to sign in to` };
+  }
+  // switched off in Admin: keep the queue, start nothing
+  if (!(await checksAllowed(admin, userId))) return { ok: false, reason: "Sign-in checks are switched off for now" };
+  await admin.from("accounts").update({ sign_in_check_due: false }).eq("id", accountId);
+  const { data: inPlan } = await admin.rpc("has_feature", { p_user: userId, p_feature: "automation_runs" });
+  if (!inPlan) return { ok: false, reason: "Automated runs aren't in your plan" };
   const { data: busy } = await admin.from("run_items").select("id").eq("account_id", accountId)
     .in("status", ["queued", "running", "needs_you", "waiting_final_ok"]).eq("tier", "automated").limit(1);
   if (busy?.length) return { ok: false, reason: `${account.site_name}: the robot is already working on this account` };
+  // a sign-in recipe BEraced already learned for this site (built-in or taught), if any
+  const domain = workDomain(account.domain, account.site_check as { verdict?: string; moved_to?: string } | null, await followMovedSites(admin));
+  const { data: recipe } = opts.teach ? { data: null } : await admin.from("recipes").select("id").eq("domain", domain).eq("action", "sign_in_check")
+    .eq("status", "active").order("version", { ascending: false }).limit(1).maybeSingle();
   const { data: item, error } = await admin.from("run_items").insert({
-    user_id: userId, account_id: accountId, action: "sign_in_check", tier: "automated", status: "queued", mode: "claude",
+    user_id: userId, account_id: accountId, action: "sign_in_check", tier: "automated", status: "queued",
+    mode: opts.teach ? "teach" : "builtin", recipe_id: recipe?.id ?? null,
   }).select("id").single();
   if (error) throw error;
-  await logEvent(admin, userId, accountId, "run_queued", `BEraced is signing in to ${account.site_name} to see what it can do there (it changes nothing)`, { run_item_id: item.id });
-  if (!(await dispatchToRunner(item.id, opts.delaySeconds ?? 0, opts.watched ?? false))) {
+  await logEvent(admin, userId, accountId, "run_queued", opts.teach
+    ? `You're showing BEraced how to sign in to ${account.site_name}`
+    : `BEraced is signing in to ${account.site_name} to see what it can do there (it changes nothing)`, { run_item_id: item.id });
+  if (!(await dispatchToRunner(item.id, opts.delaySeconds ?? 0, opts.watched ?? Boolean(opts.teach)))) {
     await admin.from("run_items").update({ status: "failed", error: "The automation service isn't set up yet", finished_at: new Date().toISOString() }).eq("id", item.id);
     return { ok: false, run_item_id: item.id, reason: "The automation service isn't set up yet" };
   }
   return { ok: true, run_item_id: item.id, tier: "automated" };
+}
+
+/**
+ * Whether this user may start built-in sign-in checks (no Claude): app_settings.sign_in_checks,
+ * 'users' (default), 'admins' or 'off'.
+ */
+export async function checksAllowed(admin: SupabaseClient, userId: string): Promise<boolean> {
+  const { data } = await admin.from("app_settings").select("value").eq("key", "sign_in_checks").maybeSingle();
+  const v = data?.value ?? "users";
+  if (v === "users") return true;
+  if (v !== "admins") return false;
+  const { data: p } = await admin.from("profiles").select("is_admin").eq("id", userId).maybeSingle();
+  return Boolean(p?.is_admin);
 }
 
 /** Whether runs follow a moved site to its new address (app_settings.follow_moved_sites, default on). */

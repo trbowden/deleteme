@@ -9,7 +9,7 @@ import { checkPasswords } from "../_shared/checks.ts";
 import { refreshDirectory } from "../_shared/directory.ts";
 import { logEvent } from "../_shared/events.ts";
 import { checkAccountSite } from "../_shared/sites-gone.ts";
-import { claudeAllowed, startSignInCheck } from "../_shared/automation.ts";
+import { checksAllowed, startSignInCheck } from "../_shared/automation.ts";
 import { isSensitiveSite } from "../_shared/sensitive.ts";
 import type { SupabaseClient } from "npm:@supabase/supabase-js@2";
 
@@ -94,8 +94,8 @@ async function signInChecks(admin: SupabaseClient): Promise<number> {
       continue;
     }
     if (!a.site_check || a.site_check_due) continue; // wait for the site check first
-    // Claude runs turned off in Admin (or no key): keep the queue and start nothing
-    if (!(await claudeAllowed(admin, a.user_id))) continue;
+    // sign-in checks switched off in Admin: keep the queue and start nothing
+    if (!(await checksAllowed(admin, a.user_id))) continue;
     try {
       const r = await startSignInCheck(admin, a.user_id, a.id, { delaySeconds: n * 60 });
       if (r.ok) n++;

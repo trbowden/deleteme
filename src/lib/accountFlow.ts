@@ -34,6 +34,8 @@ export interface SignInCheck {
   delete_page: string;
   summary: string;
   failed?: boolean;
+  teach?: boolean;               // BEraced couldn't find the way in: the user can show it once
+  how?: "built-in" | "taught";   // how the check signed in (older checks used Claude)
 }
 
 /** canCheck: BEraced may sign in by itself here (assistant available and a password saved). */

@@ -15,7 +15,7 @@ import { supabase, useRows, useSave } from "@/hooks/useDb";
 import { fn } from "@/integrations/supabase/client";
 import { OUTCOME_WORDS, outcomeOf, summarize, timeLeft, type Outcome, type WorkRow } from "@/lib/progress";
 
-interface Live { id: string; status: string; ai_turns: number; ai_trace: { action?: { label?: string } }[] | null; accounts: { site_name: string } | null }
+interface Live { id: string; status: string; current_step: string | null; accounts: { site_name: string } | null }
 
 const CHIP: Record<Outcome, string> = {
   can_delete: "bg-emerald-100 text-emerald-800", signed_in: "bg-sky-100 text-sky-800", password_refused: "bg-amber-100 text-amber-800",
@@ -33,7 +33,7 @@ export function useWork() {
   const rows = useRows<WorkRow[]>(["accounts", "work"], () => supabase.from("my_accounts")
     .select("id,site_name,domain,has_password,password_checked_at,site_check_due,sign_in_check_due,sign_in_check,sign_in_checked_at").limit(5000));
   const live = useRows<Live[]>(["run_items", "work"], () => supabase.from("run_items")
-    .select("id,status,ai_turns,ai_trace,accounts(site_name)").eq("action", "sign_in_check").in("status", ["queued", "running"]).order("queued_at").limit(5) as unknown as PromiseLike<{ data: Live[] | null; error: { message: string } | null }>);
+    .select("id,status,current_step,accounts(site_name)").eq("action", "sign_in_check").in("status", ["queued", "running"]).order("queued_at").limit(5) as unknown as PromiseLike<{ data: Live[] | null; error: { message: string } | null }>);
   const s = summarize(rows.data ?? [], profile.data?.sign_in_batch_at ?? null);
   const paused = Boolean(profile.data?.sign_in_checks_paused);
   const busy = s.queued + s.sitesQueued + (live.data?.length ?? 0) > 0;
@@ -59,7 +59,6 @@ export function WorkInProgress({ variant = "full" }: { variant?: "full" | "compa
   const active = s.queued > 0 || live.length > 0;
   if (!active && !s.done && !s.sitesQueued) return null;
   const running = live.filter((r) => r.status === "running");
-  const stepOf = (r: Live) => r.ai_trace?.[r.ai_trace.length - 1]?.action?.label;
   const found = s.tally.can_delete + s.tally.signed_in;
 
   const pauseButton = active && (paused
@@ -138,7 +137,7 @@ export function WorkInProgress({ variant = "full" }: { variant?: "full" | "compa
                 <li key={r.id} className="flex items-start gap-2">
                   <Bot className="mt-0.5 h-4 w-4 animate-pulse text-emerald-600" />
                   <span><span className="font-medium">{r.accounts?.site_name ?? "An account"}</span>
-                    <span className="text-muted-foreground">: step {r.ai_turns || 1}{stepOf(r) ? `, ${stepOf(r)}` : ""}</span></span>
+                    {r.current_step && <span className="text-muted-foreground">: {r.current_step}</span>}</span>
                 </li>
               ))}
             </ul>

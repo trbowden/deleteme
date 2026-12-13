@@ -45,7 +45,7 @@ export default function AccountDetail() {
   const runs = useRows<RunItem[]>(["run_items", id], () => supabase.from("run_items").select("*").eq("account_id", id).order("queued_at", { ascending: false }).limit(10));
   const approvals = useRows<Approval[]>(["approvals", id], () => supabase.from("approvals").select("*").eq("account_id", id).order("approved_at", { ascending: false }));
   const requests = useRows<PrivacyReq[]>(["privacy_requests", id], () => supabase.from("privacy_requests").select("id,status,recipient,created_at,sent_at,deadline_at,answered_at").eq("account_id", id).order("created_at", { ascending: false }).limit(1));
-  const caps = useRows<{ claude: boolean }>(["automation", "capabilities"], () => fn<{ claude: boolean }>("automation", { action: "capabilities" }).then((data) => ({ data, error: null })));
+  const caps = useRows<{ claude: boolean; checks?: boolean }>(["automation", "capabilities"], () => fn<{ claude: boolean; checks?: boolean }>("automation", { action: "capabilities" }).then((data) => ({ data, error: null })));
   const gas = useRows<{ id: string; label: string; gmail_connected_at: string | null; provider: string }[]>(["google_accounts", "list2"], () => supabase.from("google_accounts").select("id,label,gmail_connected_at,provider"));
   // while a run is going, refresh its status every few seconds (final OK, codes, progress)
   const qc = useQueryClient();
@@ -89,8 +89,8 @@ export default function AccountDetail() {
     }
   }, [stale, autoChecked, siteCheck]);
   const forget = useSave(() => fn("automation", { action: "site_forget", account_id: id }), ["accounts", "events", "needs-count"], "Removed. BEraced no longer keeps this password.");
-  const checkStart = useSave(async () => {
-    const r = await fn<{ ok: boolean; reason?: string }>("automation", { action: "check_start", account_id: id });
+  const checkStart = useSave(async (teach?: boolean) => {
+    const r = await fn<{ ok: boolean; reason?: string }>("automation", { action: "check_start", account_id: id, teach: teach === true });
     if (!r.ok) toast.message(r.reason ?? "BEraced couldn't start the check");
   }, ["run_items", "accounts", "events"]);
   const revoke = useSave((approval_id: string) => fn("automation", { action: "revoke", approval_id }), ["approvals"], "Approval withdrawn");
@@ -100,7 +100,8 @@ export default function AccountDetail() {
   const checking = siteCheck.isPending || (!acc.site_check && Boolean(stale));
   const active = runs.data?.find((r) => ["queued", "running", "needs_you", "waiting_final_ok"].includes(r.status) && r.tier === "automated");
   const finished = FINISHED.includes(acc.status) && !choosing;
-  const canCheck = Boolean(caps.data?.claude) && acc.has_password;
+  const canCheck = Boolean(caps.data?.checks) && acc.has_password;
+  const needsTeach = Boolean(acc.sign_in_check?.teach || acc.sign_in_check?.failed);
   const rec = recommend(acc, Date.now(), { canCheck });
   const options = choicesFor(acc, { canCheck });
   // a run in progress decides what's shown; otherwise what the user picked, else the recommendation
@@ -194,7 +195,11 @@ export default function AccountDetail() {
                           <li>You don't need to watch. If the site sends a sign-in code, BEraced tells you.</li>
                         </ul>
                         <RequireTwoStep what="let BEraced sign in with your saved password">
-                          <Button onClick={() => checkStart.mutate(undefined)} disabled={checkStart.isPending}><Bot className="mr-1 h-4 w-4" /> {acc.sign_in_check ? "Check again" : "Check now"}</Button>
+                          <div className="flex flex-wrap gap-2">
+                            <Button variant={needsTeach ? "outline" : "default"} onClick={() => checkStart.mutate(false)} disabled={checkStart.isPending}><Bot className="mr-1 h-4 w-4" /> {acc.sign_in_check ? "Check again" : "Check now"}</Button>
+                            {acc.sign_in_check && <Button variant={needsTeach ? "default" : "outline"} onClick={() => checkStart.mutate(true)} disabled={checkStart.isPending}>Show BEraced once</Button>}
+                          </div>
+                          {needsTeach && <p className="text-xs text-muted-foreground">BEraced couldn't find the way in by itself. Press "Show BEraced once", sign in yourself in the live view, and BEraced remembers the steps for this site (it records which buttons you press, never what you type).</p>}
                         </RequireTwoStep>
                         {!ent.has("automation_runs") && <p className="text-xs text-muted-foreground"><Link to="/billing" className="underline">Automated runs aren't in your plan.</Link></p>}
                       </div>
@@ -458,8 +463,9 @@ function LiveRun({ r, site, onAction }: { r: RunItem; site: string; onAction: (a
       {r.current_step && <p className="mt-1">Now: {r.current_step}</p>}
       {r.needs_you_reason === "mfa" && <p className="mt-1">Enter the sign-in code the site sent you, in the live view.</p>}
       {r.needs_you_reason === "captcha" && <p className="mt-1">Solve the CAPTCHA in the live view.</p>}
+      {r.needs_you_reason === "teach" && <p className="mt-1">Open the live view and sign in to {site} yourself, the way you normally do. BEraced records which buttons you press, never what you type.</p>}
       {r.status === "needs_you" && <p className="mt-1">When you've done it in the live view, press Continue.</p>}
-      {r.action === "sign_in_check" && r.status !== "needs_you" && <p className="mt-1 text-xs text-muted-foreground">You don't need to watch. BEraced changes nothing and shows what it found here when it's done.</p>}
+      {r.action === "sign_in_check" && r.mode !== "teach" && r.status !== "needs_you" && <p className="mt-1 text-xs text-muted-foreground">You don't need to watch. BEraced changes nothing and shows what it found here when it's done.</p>}
       {r.mode === "claude" && r.status === "running" && r.action !== "sign_in_check" && <p className="mt-1 text-xs text-muted-foreground">BEraced's assistant is working out the steps on this site. You can watch in the live view.</p>}
       <div className="mt-2 flex flex-wrap gap-2">
         {r.live_view_url && <Button size="sm" variant="outline" asChild><a href={r.live_view_url} target="_blank" rel="noreferrer"><MonitorPlay className="mr-1 h-4 w-4" /> Open live view</a></Button>}

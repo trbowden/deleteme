@@ -21,7 +21,7 @@
 //   check_all     {}                   queue sign-in checks for every open account with a saved password (aal2)
 //   check_pause   { paused }           pause or resume the queued sign-in checks (resuming needs aal2)
 import { adminClient, HttpError, requireUser, serve, str, uuid } from "../_shared/auth.ts";
-import { ACTION_WORDS, claudeAllowed, followMovedSites, newPassword, queueAutomation, startSignInCheck, type AutoAction } from "../_shared/automation.ts";
+import { ACTION_WORDS, checksAllowed, claudeAllowed, followMovedSites, newPassword, queueAutomation, startSignInCheck, type AutoAction } from "../_shared/automation.ts";
 import { historyLine, MAX_TURNS, recipeFromTrace, workDomain, type AutoActionName, type Observation, type PageElement, type TraceEntry } from "../_shared/browser-agent.ts";
 import { claudeConfigured, nextAction, writeGuide } from "../_shared/claude.ts";
 import { credentialPurpose, decryptFor, encryptFor, fingerprint, userKeys } from "../_shared/vault.ts";
@@ -31,6 +31,7 @@ import { strength } from "../_shared/strength.ts";
 import { isNetworkError } from "../_shared/sitecheck.ts";
 import { checkAccountSite, forgetGoneSite } from "../_shared/sites-gone.ts";
 import { isSensitiveSite } from "../_shared/sensitive.ts";
+import { sameSite, signInRecipeSteps } from "../_shared/signin-recipe.ts";
 
 const ACTIONS: AutoAction[] = ["remove_data", "export_data", "change_password", "delete_account"];
 
@@ -74,7 +75,9 @@ serve(async (req, body) => {
       const keys = await userKeys(admin, item.user_id);
       const { data: cred } = await admin.from("credentials").select("password_ciphertext, pending_password_ciphertext").eq("account_id", acc.id).maybeSingle();
       if (!cred) throw new HttpError(404, "No saved password");
-      const password = await decryptFor(keys, cred.password_ciphertext, credentialPurpose(acc.id));
+      // teaching: the user signs in themselves, so the saved password isn't needed
+      const teach = item.mode === "teach";
+      const password = teach ? "" : await decryptFor(keys, cred.password_ciphertext, credentialPurpose(acc.id));
       let new_password: string | undefined;
       if (item.action === "change_password" && item.status !== "queued" && cred.pending_password_ciphertext) {
         new_password = await decryptFor(keys, cred.pending_password_ciphertext, `pending:${acc.id}`);
@@ -85,7 +88,7 @@ serve(async (req, body) => {
       const { data: appr } = item.approval_id ? await admin.from("approvals").select("unattended").eq("id", item.approval_id).maybeSingle() : { data: null };
       if (item.status === "queued") {
         await admin.from("run_items").update({ status: "running", started_at: new Date().toISOString() }).eq("id", id);
-        await logEvent(admin, item.user_id, acc.id, "vault_read", `BEraced used your saved password to sign in to ${acc.site_name}`, { run_item_id: id });
+        if (!teach) await logEvent(admin, item.user_id, acc.id, "vault_read", `BEraced used your saved password to sign in to ${acc.site_name}`, { run_item_id: id });
       }
       return {
         action: item.action,
@@ -100,6 +103,7 @@ serve(async (req, body) => {
         start_url: (moved ? `https://${domain}` : acc.url || `https://${domain}`).replace(/^http:\/\//i, "https://"),
         // a Claude run always stops for the user's OK before an irreversible click
         unattended_final_ok: item.mode === "claude" ? false : Boolean(appr?.unattended),
+        ...(item.mode === "builtin" ? await builtinExtras(admin, domain) : {}),
       };
     }
 
@@ -116,6 +120,7 @@ serve(async (req, body) => {
           ? `BEraced is at ${acc.site_name}'s final delete button and waiting for your OK.`
           : patch.needs_you_reason === "mfa" ? `${acc.site_name} is asking for a sign-in code. Open the live view and enter it.`
           : patch.needs_you_reason === "captcha" ? `${acc.site_name} is showing a CAPTCHA. Open the live view and solve it.`
+          : patch.needs_you_reason === "teach" ? `Show BEraced how to sign in to ${acc.site_name}: open the live view, sign in, then press Continue.`
           : patch.current_step ? `${acc.site_name} needs you: ${String(patch.current_step).slice(0, 300)} Then press Continue on the account page.`
           : `${acc.site_name} needs you to continue.`;
         // (a sign-in check hands over only for a code or CAPTCHA; the account goes back to "reviewed" when it ends)
@@ -181,6 +186,43 @@ serve(async (req, body) => {
       return { action: next };
     }
 
+    if (action === "runner_builtin_report") {
+      // the built-in check's result (runner/src/builtin.ts): saved on the account like a Claude report
+      if (!check || !["builtin", "teach"].includes(item.mode)) throw new HttpError(409, "Not a built-in check");
+      // deno-lint-ignore no-explicit-any
+      const r = (body.report ?? {}) as any;
+      const ab = (v: unknown) => (v === "yes" || v === "no" ? v : "unknown");
+      const problems = ["none", "password_refused", "no_account", "needs_code", "captcha", "blocked", "other"];
+      const deletePage = typeof r.delete_page === "string" && /^https:\/\//.test(r.delete_page) && sameSite(r.delete_page, domain) ? r.delete_page.slice(0, 500) : "";
+      const at = new Date().toISOString();
+      const report = {
+        signed_in: r.signed_in === true, problem: problems.includes(r.problem) ? r.problem : "other",
+        can_delete: ab(r.can_delete), can_remove_data: ab(r.can_remove_data), can_change_password: ab(r.can_change_password), can_export: ab(r.can_export),
+        two_step: ["on", "off"].includes(r.two_step) ? r.two_step : "unknown", delete_page: deletePage,
+        summary: String(r.summary ?? "").slice(0, 600), teach: r.teach === true, how: item.mode === "teach" ? "taught" : "built-in", at, domain,
+      };
+      await admin.from("accounts").update({ sign_in_check: report, sign_in_checked_at: at }).eq("id", acc.id);
+      if (deletePage) {
+        await admin.from("site_directory").upsert({ domain, name: acc.site_name, source: "deleteme" }, { onConflict: "domain", ignoreDuplicates: true });
+        await admin.from("site_directory").update({ delete_url: deletePage }).eq("domain", domain).is("delete_url", null);
+      }
+      // what the toolbox learned: which moves found the form, and the site's sign-in recipe
+      const moves = (Array.isArray(body.moves) ? body.moves : []).filter((m: unknown) => typeof m === "string" && /^[a-z_:/.-]{1,60}$/i.test(m)).slice(0, 40) as string[];
+      const win = typeof body.found_by === "string" && report.signed_in ? body.found_by : "";
+      if (moves.length && item.mode === "builtin") await admin.rpc("bump_move_stats", { p_moves: moves, p_win: win });
+      if (body.recipe_failed === true && item.recipe_id) {
+        await admin.from("recipes").update({ status: "broken", last_failure_at: at, failure_note: "The sign-in page changed" }).eq("id", item.recipe_id);
+      } else if (item.recipe_id && report.signed_in) {
+        await admin.from("recipes").update({ last_success_at: at }).eq("id", item.recipe_id);
+      }
+      const learned = Array.isArray(body.learned) ? body.learned : [];
+      if (report.signed_in && learned.length) await saveSignInRecipe(admin, domain, acc.site_name, learned, item.mode === "teach" ? "taught" : "builtin", id);
+      await logEvent(admin, item.user_id, acc.id, "check_report", report.signed_in
+        ? `BEraced signed in to ${acc.site_name} and checked what it can do there${item.mode === "teach" ? " (you showed it the way; it will remember)" : ""}`
+        : `BEraced couldn't sign in to ${acc.site_name}${report.teach ? ": it needs you to show it the way once" : ""}`, { run_item_id: id });
+      return { ok: true };
+    }
+
     if (action === "runner_finish") {
       const outcome = String(body.outcome);
       if (!["done", "deactivated", "failed"].includes(outcome)) throw new HttpError(400, "Bad outcome");
@@ -188,8 +230,9 @@ serve(async (req, body) => {
       const error = typeof body.error === "string" ? body.error.slice(0, 2000) : null;
       await admin.from("run_items").update({ status: outcome === "failed" ? "failed" : "done", error, evidence, finished_at: new Date().toISOString() }).eq("id", id);
       if (check) {
-        // a look-only check leaves the account as it was; its report (if any) is already saved
-        if (outcome === "failed") {
+        // a look-only check leaves the account as it was; its report (if any) is already saved.
+        // A teaching run that didn't finish keeps the account's earlier result.
+        if (outcome === "failed" && item.mode !== "teach") {
           const at = new Date().toISOString();
           await admin.from("accounts").update({
             sign_in_check: { signed_in: false, problem: "other", can_delete: "unknown", can_remove_data: "unknown", can_change_password: "unknown", can_export: "unknown", two_step: "unknown", delete_page: "", summary: error ?? "The check didn't finish.", at, domain, failed: true },
@@ -327,13 +370,13 @@ serve(async (req, body) => {
     const accountId = uuid(body.account_id, "account");
     const { data: a } = await c.db.from("accounts").select("id").eq("id", accountId).maybeSingle();
     if (!a) throw new HttpError(404, "Account not found");
-    return await startSignInCheck(admin, user.id, accountId, { watched: false });
+    return await startSignInCheck(admin, user.id, accountId, body.teach === true ? { teach: true, watched: true } : { watched: false });
   }
 
   if (action === "check_all") {
     // the 5-minute tick works through these a few at a time
     await requireUser(req, { aal2: true });
-    if (!(await claudeAllowed(admin, user.id))) throw new HttpError(403, "Sign-in checks aren't available yet");
+    if (!(await checksAllowed(admin, user.id))) throw new HttpError(403, "Sign-in checks are switched off for now");
     // a new round for the progress view, unless one is still going
     const { count: left } = await admin.from("accounts").select("id", { count: "exact", head: true }).eq("user_id", user.id).eq("sign_in_check_due", true);
     // accounts never checked, and checks that failed (they run again); banks, brokers and government
@@ -364,7 +407,7 @@ serve(async (req, body) => {
   }
 
   if (action === "capabilities") {
-    return { claude: await claudeAllowed(admin, user.id) };
+    return { claude: await claudeAllowed(admin, user.id), checks: await checksAllowed(admin, user.id) };
   }
 
   if (action === "resume") {
@@ -463,5 +506,31 @@ async function learnRecipe(admin: ReturnType<typeof adminClient>, item: any, acc
     }
   } catch (e) {
     console.error("learn recipe", (e as Error).message);
+  }
+}
+
+/** For built-in checks: the toolbox's moves, most successful first, and the site's known delete page. */
+async function builtinExtras(admin: ReturnType<typeof adminClient>, domain: string) {
+  const { data: stats } = await admin.from("builtin_move_stats").select("move, tries, wins").gt("wins", 0).limit(200);
+  // most wins per try first (a small prior so one lucky win doesn't jump the queue)
+  const move_order = (stats ?? []).sort((a, b) => (b.wins + 1) / (b.tries + 3) - (a.wins + 1) / (a.tries + 3)).map((m) => m.move);
+  const { data: dir } = await admin.from("site_directory").select("delete_url").eq("domain", domain).maybeSingle();
+  return { move_order, delete_url: dir?.delete_url ?? null };
+}
+
+/** Saves a sign-in recipe the routine learned or a user taught, as the site's next active version. */
+// deno-lint-ignore no-explicit-any
+async function saveSignInRecipe(admin: ReturnType<typeof adminClient>, domain: string, name: string, steps: any[], source: "builtin" | "taught", runItemId: string) {
+  try {
+    const clean = signInRecipeSteps(steps, domain);
+    if (!clean.length) return;
+    await admin.from("site_directory").upsert({ domain, name, source: "deleteme" }, { onConflict: "domain", ignoreDuplicates: true });
+    const { data: top } = await admin.from("recipes").select("version").eq("domain", domain).eq("action", "sign_in_check").order("version", { ascending: false }).limit(1).maybeSingle();
+    const version = (top?.version ?? 0) + 1;
+    const { error } = await admin.from("recipes").insert({ domain, action: "sign_in_check", version, status: "active", steps: clean, source, learned_from: runItemId, last_success_at: new Date().toISOString() });
+    if (error) throw error;
+    await admin.from("recipes").update({ status: "retired" }).eq("domain", domain).eq("action", "sign_in_check").in("status", ["active", "broken"]).lt("version", version);
+  } catch (e) {
+    console.error("save sign-in recipe", (e as Error).message);
   }
 }

@@ -13,6 +13,7 @@ export type Outcome = "can_delete" | "signed_in" | "password_refused" | "no_acco
 
 export function outcomeOf(c: SignInCheck): Outcome {
   if (c.failed) return "failed";
+  if (c.teach) return "needs_you";
   if (c.signed_in) return c.can_delete === "yes" ? "can_delete" : "signed_in";
   if (c.problem === "password_refused") return "password_refused";
   if (c.problem === "no_account") return "no_account";
@@ -25,7 +26,7 @@ export const OUTCOME_WORDS: Record<Outcome, string> = {
   signed_in: "signed in and checked",
   password_refused: "the saved password was refused",
   no_account: "no account found",
-  needs_you: "asked for a code: needs you",
+  needs_you: "needs you (a code, or show BEraced the way once)",
   failed: "couldn't finish",
 };
 

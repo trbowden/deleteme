@@ -259,3 +259,24 @@ begin
     raise exception 'a user could change sign-in check controls (or lost their own edit)';
   end if;
 end $$;
+
+-- built-in sign-in checks: users can't count moves or read the toolbox's statistics; new run modes accepted
+do $$
+declare n int;
+begin
+  perform public.bump_move_stats(array['path:/login', 'signin_link'], 'signin_link');
+  if (select wins from public.builtin_move_stats where move = 'signin_link') <> 1 then raise exception 'move stats not counted'; end if;
+  set local role authenticated;
+  perform set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000a', true);
+  perform set_config('request.jwt.claims', '{"sub":"00000000-0000-0000-0000-00000000000a","role":"authenticated"}', true);
+  begin
+    perform public.bump_move_stats(array['x'], 'x');
+    raise exception 'a user could count toolbox moves';
+  exception when insufficient_privilege then null;
+  end;
+  select count(*) into n from public.builtin_move_stats;
+  reset role;
+  if n > 0 then raise exception 'a user could read the toolbox statistics'; end if;
+  delete from public.builtin_move_stats;
+  if (select count(*) from public.app_settings where key = 'sign_in_checks') <> 1 then raise exception 'sign_in_checks setting missing'; end if;
+end $$;

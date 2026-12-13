@@ -7,6 +7,7 @@ import puppeteer, { type Browser, type Page } from "@cloudflare/puppeteer";
 import { WorkflowEntrypoint, type WorkflowEvent, type WorkflowStep } from "cloudflare:workers";
 import { describeStep, fillValue, hostAllowed, usesSecret, type AgentAction, type Job, type Step } from "./recipe";
 import { OBSERVE_JS, type Observation } from "./observe";
+import { builtinRun, teachRun } from "./builtin";
 
 interface Env {
   BROWSER: Fetcher;
@@ -249,6 +250,14 @@ export class SiteRun extends WorkflowEntrypoint<Env, Params> {
       return "timeout";
     };
 
+    if (job.mode === "builtin" || job.mode === "teach") {
+      const helpers = { env, step, id, sessionId, getJob, finish, waitForUser, attach: (sid: string) => attach(env, sid), tellWithView: (b: Record<string, unknown>) => tellWithView(env, sessionId, b), call: <T,>(a: string, b: Record<string, unknown>) => call<T>(env, a, b) };
+      if (job.mode === "builtin") await builtinRun(helpers, job);
+      else await teachRun(helpers, job);
+      await closeSession(env, sessionId);
+      return;
+    }
+
     if (job.mode === "claude") {
       await this.claudeRun(step, id, sessionId, job, getJob, finish, waitForUser);
       await closeSession(env, sessionId);
@@ -364,9 +373,9 @@ async function closeSession(env: Env, sessionId: string) {
   }
 }
 
-type StepResult = "ok" | "stopped" | "pause" | "final_ok" | "fail" | { outcome: "done" | "deactivated" } | { ask_user: string };
+export type StepResult = "ok" | "stopped" | "pause" | "final_ok" | "fail" | { outcome: "done" | "deactivated" } | { ask_user: string };
 
-async function runStep(page: Page, s: Step, job: Job): Promise<StepResult> {
+export async function runStep(page: Page, s: Step, job: Job): Promise<StepResult> {
   if ("goto" in s) {
     const url = fillValue(s.goto, job);
     if (!hostAllowed(url, job.allowed_domain)) return "fail";

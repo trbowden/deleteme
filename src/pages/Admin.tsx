@@ -131,6 +131,7 @@ function Recipes() {
 
   return (
     <div>
+      <SignInAdmin />
       <ClaudeAdmin />
       <div className="mb-3 flex gap-2">
         <Input placeholder="Filter by domain" value={q} onChange={(e) => setQ(e.target.value)} className="max-w-xs" />
@@ -183,6 +184,39 @@ function Recipes() {
 const IN_PER_M = 4;
 const OUT_PER_M = 20;
 
+/** The built-in sign-in check (no Claude): who may start it, and what it has learned. */
+function SignInAdmin() {
+  const setting = useRows<{ value: string }>(["app_settings", "sign_in_checks"], () => supabase.from("app_settings").select("value").eq("key", "sign_in_checks").maybeSingle());
+  const learned = useRows<{ source: string }[]>(["recipes", "sign-in"], () => supabase.from("recipes").select("source").eq("action", "sign_in_check").eq("status", "active"));
+  const moves = useRows<{ move: string; tries: number; wins: number }[]>(["builtin_move_stats"], () => supabase.from("builtin_move_stats").select("move, tries, wins").order("wins", { ascending: false }).limit(8));
+  const save = useSave(async (value: string) => {
+    const { error } = await supabase.from("app_settings").upsert({ key: "sign_in_checks", value, updated_at: new Date().toISOString() });
+    if (error) throw error;
+  }, ["app_settings"], "Saved");
+  const rows = learned.data ?? [];
+  return (
+    <section className="mb-4 rounded-lg border bg-card p-4 text-sm">
+      <h3 className="font-medium">Sign-in checks (built in, no Claude)</h3>
+      <p className="mt-1 text-muted-foreground">BEraced finds each site's sign-in page with a toolbox of known moves, sends the password once, and reads the account's settings without changing anything. Each sign-in that works is saved as the site's recipe for every user. Sites it can't learn are shown to it once by a user. It costs only Cloudflare browser time.</p>
+      <div className="mt-3 flex flex-wrap items-center gap-3">
+        <Label>Who can start sign-in checks</Label>
+        <Select value={setting.data?.value ?? "users"} onValueChange={(v) => save.mutate(v)}>
+          <SelectTrigger className="w-56"><SelectValue /></SelectTrigger>
+          <SelectContent>
+            <SelectItem value="users">Everyone</SelectItem>
+            <SelectItem value="admins">Admins only</SelectItem>
+            <SelectItem value="off">Off</SelectItem>
+          </SelectContent>
+        </Select>
+      </div>
+      <p className="mt-3">Sites learned: {rows.length} ({rows.filter((r) => r.source === "builtin").length} by BEraced, {rows.filter((r) => r.source === "taught").length} shown by users).</p>
+      {(moves.data?.length ?? 0) > 0 && (
+        <p className="mt-1 text-muted-foreground">Moves that find sign-in pages most: {moves.data!.map((m) => `${m.move} (${m.wins} of ${m.tries})`).join(", ")}.</p>
+      )}
+    </section>
+  );
+}
+
 function ClaudeAdmin() {
   const setting = useRows<{ value: string }>(["app_settings", "ai_runs"], () => supabase.from("app_settings").select("value").eq("key", "ai_runs").maybeSingle());
   const start = new Date();
@@ -203,7 +237,7 @@ function ClaudeAdmin() {
   return (
     <section className="mb-4 rounded-lg border bg-card p-4 text-sm">
       <h3 className="font-medium">BEraced's assistant (Claude)</h3>
-      <p className="mt-1 text-muted-foreground">On sites without a recipe, Claude signs in and finds the way in a run the user watches, stopping for their OK before any irreversible click. Each success is saved below as a recipe ("learned by Claude"). Sign-in checks also use Claude: they run unwatched, a few every five minutes, and change nothing. Off stops every Claude run, including queued sign-in checks (the queue is kept). Needs the ANTHROPIC_API_KEY function secret.</p>
+      <p className="mt-1 text-muted-foreground">On sites without a recipe, Claude signs in and finds the way in a run the user watches, stopping for their OK before any irreversible click. Each success is saved below as a recipe ("learned by Claude"). Sign-in checks no longer use Claude (see above). Needs the ANTHROPIC_API_KEY function secret.</p>
       <div className="mt-3 flex flex-wrap items-center gap-3">
         <Label>Who can start Claude runs</Label>
         <Select value={setting.data?.value ?? "users"} onValueChange={(v) => save.mutate(v)}>

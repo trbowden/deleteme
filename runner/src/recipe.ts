@@ -33,16 +33,18 @@ export interface Job {
   password: string;
   new_password?: string;
   steps: Step[];
-  mode: "recipe" | "claude";
+  mode: "recipe" | "claude" | "builtin" | "teach";
+  move_order?: string[];        // built-in check: the toolbox's moves, most successful first
+  delete_url?: string | null;   // built-in check: the site's known delete page, if any
   start_url: string;
   unattended_final_ok: boolean;
 }
 
 export function fillValue(v: string, job: Job): string {
   return v
-    .replaceAll("{{username}}", job.username)
-    .replaceAll("{{password}}", job.password)
-    .replaceAll("{{new_password}}", job.new_password ?? "");
+    .split("{{username}}").join(job.username)
+    .split("{{password}}").join(job.password)
+    .split("{{new_password}}").join(job.new_password ?? "");
 }
 
 export const usesSecret = (v: string) => v.includes("{{password}}") || v.includes("{{new_password}}");
