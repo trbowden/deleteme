@@ -1,6 +1,6 @@
 import { NavLink, Outlet } from "react-router-dom";
 import { useState, type ReactNode } from "react";
-import {
+import { KeyRound,
   Activity as ActivityIcon, CalendarClock, CreditCard, FileText, LayoutDashboard, List, LogOut, Menu, Settings as SettingsIcon,
   ShieldCheck, SlidersHorizontal, Upload, UserCircle, Users,
 } from "lucide-react";
@@ -15,6 +15,7 @@ const NAV = [
   { to: "/accounts", label: "Accounts", icon: List },
   { to: "/email-accounts", label: "Email accounts", icon: Users },
   { to: "/import", label: "Import passwords", icon: Upload },
+  { to: "/password-manager", label: "Update password manager", icon: KeyRound },
   { to: "/schedules", label: "Schedules", icon: CalendarClock },
   { to: "/requests", label: "Privacy requests", icon: FileText },
   { to: "/activity", label: "Activity log", icon: ActivityIcon },

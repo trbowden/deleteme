@@ -12,6 +12,7 @@ import { useEntitlements } from "@/lib/entitlements";
 import { JOBS } from "@/lib/labels";
 import { PushPrompt } from "@/components/PushPrompt";
 import { RequireTwoStep } from "@/components/RequireTwoStep";
+import { pendingUpdates, type PasswordChange, type SyncAccount } from "@/lib/managerSync";
 import { WorkInProgress, useWork } from "@/components/WorkInProgress";
 import type { ScoreResult } from "@shared/score.ts";
 
@@ -49,6 +50,11 @@ export default function Dashboard() {
     supabase.from("schedules").select("name,job_type,next_run_at").eq("enabled", true).not("next_run_at", "is", null).order("next_run_at").limit(1));
   const ent = useEntitlements();
   const work = useWork();
+  const sync = useRows<SyncAccount[]>(["accounts", "manager-sync"], () => supabase.from("accounts").select("id,site_name,domain,username,status,done_at,manager_synced_at").limit(5000));
+  const changes = useRows<PasswordChange[]>(["run_items", "password-changes"], () =>
+    supabase.from("run_items").select("account_id,finished_at").eq("action", "change_password").eq("status", "done").not("finished_at", "is", null).limit(5000));
+  const pending = pendingUpdates(sync.data ?? [], changes.data ?? []);
+  const mgrTodo = pending.changed.length + pending.remove.length;
   // the checks that cost nothing to run: leaks and score, accounts in email, sites that no longer exist
   const runAll = useSave(async () => {
     const said: string[] = [];
@@ -112,6 +118,8 @@ export default function Dashboard() {
           action: <RequireTwoStep what="sign in with your saved passwords"><Button size="sm" variant="outline" onClick={() => checkAll.mutate(undefined)} disabled={checkAll.isPending || work.s.queued > 0}>Start</Button></RequireTwoStep> },
         { t: "Decide what happens to each account", d: needs.length ? `${needs.length} need you now.` : "Keep and secure, remove your data, or delete. Nothing is deleted until you confirm that site.",
           done: list.length > 0 && list.every((a) => a.chosen_action !== "undecided"), action: <Button size="sm" asChild><Link to="/accounts">Accounts</Link></Button> },
+        { t: "Update your password manager", d: mgrTodo ? `${mgrTodo} change${mgrTodo === 1 ? "" : "s"} to make: new passwords to import, closed accounts to delete.` : "BEraced lists every new password and closed account here, so your password manager stays accurate.",
+          done: list.length > 0 && !mgrTodo, action: <Button size="sm" variant="outline" asChild><Link to="/password-manager">Update</Link></Button> },
       ]} />
       <div className="grid gap-3 md:grid-cols-4">
         <Stat label="Accounts" value={list.length} sub={`${live.length} still open`} />

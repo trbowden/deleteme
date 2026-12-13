@@ -71,7 +71,7 @@ export default function Inventory() {
   return (
     <div>
       <PageHeader title="Accounts" subtitle="Every login from your email accounts and password files, riskiest first. Choose what should happen to each one; nothing is deleted until you confirm that site."
-        actions={<Button variant="outline" asChild><Link to="/">Run checks from the Dashboard</Link></Button>} />
+        actions={<Button variant="outline" asChild><Link to="/dashboard">Run checks from the Dashboard</Link></Button>} />
       <WorkInProgress variant="compact" />
       {problems > 0 && (
         <div className="mb-3 flex flex-wrap items-center gap-2 rounded-lg border bg-amber-50 p-3 text-sm">

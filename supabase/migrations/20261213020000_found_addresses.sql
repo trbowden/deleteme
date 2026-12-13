@@ -40,3 +40,8 @@ begin
   end if;
   return new;
 end $$;
+
+-- Bringing the user's password manager up to date (Tim, 2026-12-12): BEraced can't write to Google
+-- Password Manager (or any other), so it lists what changed (passwords the robot changed, accounts
+-- closed or on sites that are gone) until the user marks each one done there.
+alter table public.accounts add column manager_synced_at timestamptz;

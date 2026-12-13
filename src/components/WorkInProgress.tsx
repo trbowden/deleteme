@@ -93,7 +93,7 @@ export function WorkInProgress({ variant = "full" }: { variant?: "full" | "compa
       <div className="mb-3 rounded-lg border bg-card p-3 text-sm">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2 font-medium"><Activity className={`h-4 w-4 ${active && !paused ? "animate-pulse text-emerald-600" : ""}`} />{headline}</div>
-          <div className="flex items-center gap-2">{pauseButton}<Button size="sm" variant="ghost" asChild><Link to="/">See progress</Link></Button></div>
+          <div className="flex items-center gap-2">{pauseButton}<Button size="sm" variant="ghost" asChild><Link to="/dashboard">See progress</Link></Button></div>
         </div>
         {s.total > 0 && bar}
         {s.sitesQueued > 0 && <p className="mt-2 text-muted-foreground"><Globe className="mr-1 inline h-3.5 w-3.5" />Checking which sites still exist: {s.sitesQueued} to go.</p>}
