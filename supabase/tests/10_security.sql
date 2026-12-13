@@ -280,3 +280,16 @@ begin
   delete from public.builtin_move_stats;
   if (select count(*) from public.app_settings where key = 'sign_in_checks') <> 1 then raise exception 'sign_in_checks setting missing'; end if;
 end $$;
+
+-- found addresses: the source is checked
+do $$
+declare gid uuid;
+begin
+  select id into gid from public.google_accounts where user_id = '00000000-0000-0000-0000-00000000000a' limit 1;
+  begin
+    update public.google_accounts set source = 'stolen' where id = gid;
+    raise exception 'bad source accepted';
+  exception when check_violation then null;
+  end;
+  update public.google_accounts set source = 'manual' where id = gid;
+end $$;

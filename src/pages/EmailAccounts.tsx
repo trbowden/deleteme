@@ -1,7 +1,8 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
+import { useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
-import { ExternalLink, Mail, Plus, Trash2 } from "lucide-react";
+import { ExternalLink, Eye, KeyRound, Mail, Plus, Search, Trash2 } from "lucide-react";
 import { PageHeader } from "@/components/AppLayout";
 import { Confirm } from "@/components/Confirm";
 import { Grade } from "@/components/Badges";
@@ -16,11 +17,13 @@ import { supabase, useRows, useSave } from "@/hooks/useDb";
 import { fn } from "@/integrations/supabase/client";
 import { useAuth } from "@/lib/auth";
 import { useEntitlements, useUsage } from "@/lib/entitlements";
+import { mailboxLoginFor, otherAddresses, type LoginRow } from "@/lib/addresses";
 
 type Provider = "google" | "microsoft" | "yahoo" | "aol" | "icloud" | "other";
 interface GA {
   id: string; label: string; color: string; email: string | null; aliases: string[]; gmail_connected_at: string | null; gmail_last_scan_at: string | null;
   last_import_at: string | null; security_checklist: Record<string, boolean>; score: number | null; provider: Provider; imap_host: string | null;
+  source: "manual" | "found";
 }
 
 /** Each kind of mailbox: how BEraced reads it, and where its own security settings live. */
@@ -124,6 +127,7 @@ export default function EmailAccounts() {
   const ent = useEntitlements();
   const usage = useUsage();
   const limit = ent.limit("google_accounts");
+  const qc = useQueryClient();
 
   useEffect(() => {
     const g = params.get("gmail");
@@ -141,10 +145,54 @@ export default function EmailAccounts() {
     const { error } = await supabase.from("google_accounts").update({ ...v.patch, ...(v.patch.security_checklist ? { security_checklist_at: new Date().toISOString() } : {}) }).eq("id", v.id);
     if (error) throw error;
   }, ["google_accounts"]);
-  const remove = useSave(async (id: string) => {
-    const { error } = await supabase.from("google_accounts").delete().eq("id", id);
+  const { profile } = useAuth();
+  // every login in the password list, to find the user's other addresses and their mailbox passwords
+  const logins = useRows<LoginRow[]>(["accounts", "logins"], () => supabase.from("accounts").select("id,site_name,domain,username,has_password").limit(5000));
+  const ignored = useRows<{ ignored_addresses: string[] }>(["profiles", "ignored"], () => supabase.from("profiles").select("ignored_addresses").eq("id", profile?.id ?? "").maybeSingle(), Boolean(profile?.id));
+  const known = (q.data ?? []).flatMap((g) => [g.email ?? "", ...(g.aliases ?? [])]).filter(Boolean);
+  const remove = useSave(async (g: GA) => {
+    const { error } = await supabase.from("google_accounts").delete().eq("id", g.id);
     if (error) throw error;
-  }, ["google_accounts", "accounts", "usage"], "Email account removed");
+    // a found address the user removed isn't added again
+    if (g.source === "found" && g.email && profile?.id) {
+      const list = [...new Set([...(ignored.data?.ignored_addresses ?? []), g.email.toLowerCase()])];
+      await supabase.from("profiles").update({ ignored_addresses: list }).eq("id", profile.id);
+    }
+  }, ["google_accounts", "accounts", "usage", "profiles"], "Email account removed");
+
+  // add the other addresses found in the password list (once each; never one the user removed)
+  const adding_ = useRef(false);
+  const [skippedForLimit, setSkippedForLimit] = useState(0);
+  useEffect(() => {
+    if (adding_.current || !q.data || !logins.data || !ignored.data || !profile?.id) return;
+    const found = otherAddresses(logins.data, known, ignored.data.ignored_addresses ?? []);
+    if (!found.length) return;
+    adding_.current = true;
+    (async () => {
+      let added = 0;
+      let left = limit != null ? Math.max(0, limit - q.data!.length) : Infinity;
+      for (const [i, f] of found.entries()) {
+        if (left <= 0) break;
+        const { error } = await supabase.from("google_accounts").insert({
+          user_id: profile.id, label: f.email, email: f.email, color: COLORS[(q.data!.length + i) % COLORS.length], provider: providerFor(f.email), source: "found",
+        });
+        if (error) { if (/plan allows/i.test(error.message)) break; continue; }
+        added++;
+        left--;
+      }
+      setSkippedForLimit(found.length - added);
+      if (added) {
+        toast.success(`Added ${added} email address${added === 1 ? "" : "es"} found in your passwords`);
+        qc.invalidateQueries({ queryKey: ["google_accounts"] });
+        qc.invalidateQueries({ queryKey: ["usage"] });
+      }
+    })();
+  }, [q.data, logins.data, ignored.data, profile?.id]); // eslint-disable-line react-hooks/exhaustive-deps
+  const [shown, setShown] = useState<Record<string, string>>({});
+  const reveal = useSave(async (v: { gaId: string; accountId: string }) => {
+    const { password } = await fn<{ password: string }>("vault", { action: "reveal", account_id: v.accountId });
+    setShown((m) => ({ ...m, [v.gaId]: password }));
+  }, ["events"]);
   const connect = useSave(async (id: string) => {
     const { url } = await fn<{ url: string }>("google", { action: "connect", google_account_id: id });
     window.location.href = url;
@@ -158,6 +206,7 @@ export default function EmailAccounts() {
       <PageHeader title="Email accounts" subtitle={`Add each email address you sign up to things with: Gmail, Outlook, Yahoo, iCloud or any other. Each gets its own security score. ${limit != null ? `Your plan allows ${limit}; you have ${usage.data?.google_accounts ?? 0}.` : ""}`}
         actions={<AddAccount open={adding} onOpenChange={setAdding} />} />
       {limit != null && (usage.data?.google_accounts ?? 0) >= limit && <p className="mb-4 text-sm">Need more? <Link to="/billing" className="underline">Upgrade your plan</Link>.</p>}
+      {skippedForLimit > 0 && <p className="mb-4 rounded-lg border bg-amber-50 p-3 text-sm">Your passwords use {skippedForLimit} more email address{skippedForLimit === 1 ? "" : "es"} that your plan has no room for. <Link to="/billing" className="underline">Upgrade</Link> to add them.</p>}
       <div className="space-y-4">
         {q.data?.map((g) => (
           <div key={g.id} className="rounded-lg border bg-card p-4" style={{ borderLeft: `4px solid ${g.color}` }}>
@@ -166,6 +215,7 @@ export default function EmailAccounts() {
                 <div className="text-lg font-medium">{g.label}</div>
                 <div className="text-sm text-muted-foreground">{g.email ?? "No address"} · {PROVIDERS[g.provider]?.label ?? g.provider}{g.aliases?.length ? ` · also ${g.aliases.join(", ")}` : ""}</div>
                 <div className="mt-1 text-sm">Score: <Grade score={g.score} /></div>
+                {g.source === "found" && <div className="mt-1 inline-flex items-center gap-1 rounded-full bg-sky-100 px-2 py-0.5 text-xs text-sky-800"><Search className="h-3 w-3" />Found in your passwords: {(logins.data ?? []).filter((l) => (l.username ?? "").trim().toLowerCase() === g.email?.toLowerCase()).length} accounts use it</div>}
               </div>
               <div className="flex flex-wrap gap-2">
                 <Button variant="outline" size="sm" asChild><Link to={`/import?ga=${g.id}`}>Import passwords</Link></Button>
@@ -175,9 +225,30 @@ export default function EmailAccounts() {
                     ? <Button variant="outline" size="sm" onClick={() => setAppPw(g)} disabled={!g.email}><Mail className="mr-1 h-4 w-4" /> Connect {PROVIDERS[g.provider].mail}</Button>
                     : <Button variant="outline" size="sm" onClick={() => connect.mutate(g.id)} disabled={connect.isPending}><Mail className="mr-1 h-4 w-4" /> Connect {PROVIDERS[g.provider]?.mail}</Button>}
                 <Confirm destructive trigger={<Button variant="ghost" size="sm" aria-label={`Remove ${g.label}`}><Trash2 className="h-4 w-4" /></Button>}
-                  title={`Remove ${g.label} from BEraced?`} body="Its mailbox connection is removed. Accounts found only through it stay in your inventory until you delete them." confirm="Remove" onConfirm={() => remove.mutate(g.id)} />
+                  title={`Remove ${g.label} from BEraced?`} body="Its mailbox connection is removed. Accounts found only through it stay in your inventory until you delete them." confirm="Remove" onConfirm={() => remove.mutate(g)} />
               </div>
             </div>
+            {g.email && !g.last_import_at && (() => {
+              const login = mailboxLoginFor(logins.data ?? [], g.email);
+              return (
+                <div className="mt-3 rounded-md border bg-muted/40 p-3 text-sm">
+                  <div className="font-medium">Import this address's passwords</div>
+                  <p className="text-muted-foreground">Sign in to {g.email} on its password manager ({PROVIDERS[g.provider]?.label ?? "its provider"}), export the passwords, and import the file here.</p>
+                  <div className="mt-2 flex flex-wrap items-center gap-2">
+                    <span className="font-mono">{g.email}</span>
+                    {login ? (
+                      shown[g.id] ? <span className="rounded bg-background px-2 py-0.5 font-mono">{shown[g.id]}</span> : (
+                        <RequireTwoStep what="show a saved password">
+                          <Button size="sm" variant="outline" onClick={() => reveal.mutate({ gaId: g.id, accountId: login.id })} disabled={reveal.isPending}><Eye className="mr-1 h-4 w-4" />Show its password (logged)</Button>
+                        </RequireTwoStep>
+                      )
+                    ) : <span className="flex items-center gap-1 text-muted-foreground"><KeyRound className="h-3.5 w-3.5" />Its password isn't in the file you imported.</span>}
+                    <Button size="sm" asChild><Link to={`/import?ga=${g.id}${g.provider === "google" ? "&from=google" : ""}`}>Import passwords</Link></Button>
+                  </div>
+                  {login && <p className="mt-1 text-xs text-muted-foreground">From your saved login on <Link to={`/accounts/${login.id}`} className="underline">{login.site_name}</Link>.</p>}
+                </div>
+              );
+            })()}
             {g.gmail_connected_at && (
               <p className="mt-2 text-sm text-muted-foreground">{PROVIDERS[g.provider]?.mail} connected (BEraced reads who sent sign-up and receipt emails{g.provider === "google" ? ", and can save request letters as drafts" : ""}). {g.gmail_last_scan_at ? `Last scanned ${new Date(g.gmail_last_scan_at).toLocaleDateString()}.` : ""}{" "}
                 {ent.has("gmail_discovery") ? <button className="underline" onClick={() => discover.mutate(undefined, { onSuccess: (r: { report?: string }) => toast.success(r?.report ?? "Done") })}>{discover.isPending ? "Scanning…" : "Find accounts in my email now"}</button>

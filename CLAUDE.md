@@ -44,4 +44,8 @@ automated actions on other sites, and anything hard to undo.
 - Email accounts (`google_accounts` table, `provider` column): Google (Gmail API), Microsoft (Graph, secrets
   `MICROSOFT_CLIENT_ID`/`MICROSOFT_CLIENT_SECRET`, redirect `/oauth/microsoft`), Yahoo, AOL, iCloud and others by
   app password over read-only IMAP (`_shared/imap.ts`). Secrets live in `google_tokens` (`gmail:<id>` or `mail:<id>`).
+- Other addresses in the password list (Tim, 2026-12-12): the Email accounts page adds every address the user's
+  logins use as an email account (`google_accounts.source = 'found'`, `src/lib/addresses.ts`), up to the plan's limit;
+  one the user removes goes in `profiles.ignored_addresses` and isn't added again. Each shows the mailbox's own saved
+  password (aal2, logged) when the list has its provider login, to help the user export that account's passwords.
 - Shared logic used by both the website and functions lives in `supabase/functions/_shared/` as pure TypeScript.
