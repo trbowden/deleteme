@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
-import { toast } from "sonner";
+import { toast } from "@/lib/notes";
 import { FileUp, ShieldCheck, Trash2 } from "lucide-react";
 import { PageHeader } from "@/components/AppLayout";
 import { RequireTwoStep } from "@/components/RequireTwoStep";

@@ -6,7 +6,7 @@
 import { useMemo, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { ArrowRight, Check, Copy, ExternalLink, PartyPopper, RefreshCw } from "lucide-react";
-import { toast } from "sonner";
+import { toast } from "@/lib/notes";
 import { PageHeader } from "@/components/AppLayout";
 import { RequireTwoStep } from "@/components/RequireTwoStep";
 import { Button } from "@/components/ui/button";

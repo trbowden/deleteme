@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient, type QueryKey } from "@tanstack/react-query";
-import { toast } from "sonner";
+import { toast } from "@/lib/notes";
 import { supabase } from "@/integrations/supabase/client";
 
 /** Run a Supabase query builder and unwrap { data, error }. */

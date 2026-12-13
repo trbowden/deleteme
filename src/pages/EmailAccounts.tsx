@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { useQueryClient } from "@tanstack/react-query";
-import { toast } from "sonner";
+import { toast } from "@/lib/notes";
 import { ExternalLink, Eye, KeyRound, Mail, Plus, Search, Trash2 } from "lucide-react";
 import { PageHeader } from "@/components/AppLayout";
 import { Confirm } from "@/components/Confirm";

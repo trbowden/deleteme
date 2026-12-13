@@ -5,7 +5,7 @@
 import { useState } from "react";
 import { Link } from "react-router-dom";
 import { ArrowRight, ChevronDown, Eraser, ChevronRight, KeyRound, RefreshCw, ShieldCheck, UserSearch } from "lucide-react";
-import { toast } from "sonner";
+import { toast } from "@/lib/notes";
 import { PageHeader } from "@/components/AppLayout";
 import { Confirm } from "@/components/Confirm";
 import { Button } from "@/components/ui/button";
@@ -15,6 +15,7 @@ import { PushPrompt } from "@/components/PushPrompt";
 import { RequireTwoStep } from "@/components/RequireTwoStep";
 import { pendingUpdates, type PasswordChange, type SyncAccount } from "@/lib/managerSync";
 import { WorkInProgress, useWork } from "@/components/WorkInProgress";
+import { CHECKS_PER_TICK, TICK_MINUTES } from "@/lib/progress";
 import Inventory from "@/pages/Inventory";
 import { GROUPS, nextSteps, progress, type CleanAccount, type NextStep } from "@shared/cleanup.ts";
 
@@ -48,7 +49,9 @@ export default function Dashboard() {
   const checkAll = useSave(async () => {
     const r = await fn<{ queued: number; skipped?: number }>("automation", { action: "check_all" });
     const skipped = r.skipped ? ` Banks, brokers and government sites (${r.skipped}) are left for you to start from their page.` : "";
-    toast.success(r.queued ? `BEraced will check ${r.queued} account${r.queued === 1 ? "" : "s"}, a few every five minutes.${skipped}` : `Every account with a saved password has been checked.${skipped}`);
+    const hours = (r.queued / CHECKS_PER_TICK) * TICK_MINUTES / 60;
+    const takes = hours < 1 ? `about ${Math.max(5, Math.ceil(hours * 60 / 5) * 5)} minutes` : `about ${Math.round(hours * 2) / 2} hours`;
+    toast.success(r.queued ? `Checking ${r.queued} account${r.queued === 1 ? "" : "s"}, up to ${CHECKS_PER_TICK} every ${TICK_MINUTES} minutes: ${takes}. You can leave this page; progress shows below.${skipped}` : `Every account with a saved password has been checked by the current robot.${skipped}`);
   }, ["accounts", "profiles"]);
   const clearGone = useSave(async () => {
     const r = await fn<{ cleared: number }>("automation", { action: "site_forget_all" });
@@ -66,7 +69,7 @@ export default function Dashboard() {
     <div>
       <PushPrompt />
       <PageHeader title="Today" subtitle="A few small steps at a time. BEraced does the sorting."
-        actions={<Button variant="outline" onClick={() => runAll.mutate(undefined)} disabled={runAll.isPending} title="Leak check, new accounts in your email, and which sites still exist. Free.">
+        actions={<Button variant="outline" onClick={() => runAll.mutate(undefined)} disabled={runAll.isPending} title="Leak check, new accounts in your email, and which sites still exist.">
           <RefreshCw className={`mr-2 h-4 w-4 ${runAll.isPending ? "animate-spin" : ""}`} />{runAll.isPending ? "Checking…" : "Check again"}</Button>} />
 
       {!imported && (
@@ -125,13 +128,13 @@ export default function Dashboard() {
         <section className="mb-4">
           {robotStarted && (
             <div className="mb-2 flex flex-wrap items-center justify-between gap-3 rounded-lg border bg-card p-4">
-              <div><div className="font-medium">Check my accounts</div><div className="text-sm text-muted-foreground">BEraced signs in to each account with your saved password and finds out how to close it. It only looks: it doesn't change or delete anything. There's no charge. It skips banks, investment and government sites; you can check those one at a time from each account's page. Accounts already checked by the current robot aren't checked again.</div></div>
+              <div><div className="font-medium">Check my accounts</div><div className="text-sm text-muted-foreground">BEraced signs in to each account with your saved password and finds out how to close it. It only looks: it doesn't change or delete anything. It skips banks, investment and government sites; you can check those one at a time from each account's page. Accounts already checked by the current robot aren't checked again.</div></div>
               <RequireTwoStep what="sign in with your saved passwords"><Button onClick={() => checkAll.mutate(undefined)} disabled={checkAll.isPending || work.s.queued > 0}>{work.s.queued > 0 ? "Checking…" : "Start"}</Button></RequireTwoStep>
             </div>
           )}
           {!robotStarted ? (
             <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border bg-card p-4">
-              <div><div className="font-medium">Let BEraced check your accounts</div><div className="text-sm text-muted-foreground">BEraced signs in to each account with your saved password and finds out how to close it. It only looks: it doesn't change or delete anything. There's no charge. It skips banks, investment and government sites; you can check those one at a time from each account's page.</div></div>
+              <div><div className="font-medium">Let BEraced check your accounts</div><div className="text-sm text-muted-foreground">BEraced signs in to each account with your saved password and finds out how to close it. It only looks: it doesn't change or delete anything. It skips banks, investment and government sites; you can check those one at a time from each account's page.</div></div>
               <RequireTwoStep what="sign in with your saved passwords"><Button onClick={() => checkAll.mutate(undefined)} disabled={checkAll.isPending}>Start</Button></RequireTwoStep>
             </div>
           ) : <WorkInProgress variant="compact" />}

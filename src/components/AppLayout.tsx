@@ -77,7 +77,7 @@ export function AppLayout() {
           </div>
         </header>
         {open && <div className="bg-sidebar md:hidden">{nav}<button onClick={signOut} className="px-6 pb-4 text-sm text-sidebar-foreground">Sign out</button></div>}
-        <main className="mx-auto w-full max-w-6xl flex-1 p-4 md:p-8"><Outlet /></main>
+        <main data-notes-page className="mx-auto w-full max-w-6xl flex-1 p-4 md:p-8"><Outlet /></main>
       </div>
     </div>
   );

@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { useQueryClient } from "@tanstack/react-query";
-import { toast } from "sonner";
+import { toast } from "@/lib/notes";
 import { format } from "date-fns";
 import { PageHeader } from "@/components/AppLayout";
 import { PricingTable, type Plan } from "@/components/Pricing";

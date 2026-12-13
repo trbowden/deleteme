@@ -2,7 +2,7 @@
 // so we ask here instead of waiting for them to find the switch in Settings.
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
-import { toast } from "sonner";
+import { toast } from "@/lib/notes";
 import { BellRing, X } from "lucide-react";
 import { useAuth } from "@/lib/auth";
 import { Button } from "@/components/ui/button";

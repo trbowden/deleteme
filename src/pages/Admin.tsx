@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { Navigate } from "react-router-dom";
-import { toast } from "sonner";
+import { toast } from "@/lib/notes";
 import { Plus, Trash2 } from "lucide-react";
 import { PageHeader } from "@/components/AppLayout";
 import { Confirm } from "@/components/Confirm";

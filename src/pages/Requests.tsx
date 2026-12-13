@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { Link } from "react-router-dom";
-import { toast } from "sonner";
+import { toast } from "@/lib/notes";
 import { differenceInCalendarDays, format } from "date-fns";
 import { Copy, ExternalLink, Mail } from "lucide-react";
 import { PageHeader } from "@/components/AppLayout";

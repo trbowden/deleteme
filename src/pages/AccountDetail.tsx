@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { Link, useParams } from "react-router-dom";
-import { toast } from "sonner";
+import { toast } from "@/lib/notes";
 import { format } from "date-fns";
 import { AlertTriangle, Bot, CheckCircle2, ChevronRight, Eye, ExternalLink, FileText, Hand, Info, MonitorPlay, Play, Sparkles, Square } from "lucide-react";
 import { PageHeader } from "@/components/AppLayout";

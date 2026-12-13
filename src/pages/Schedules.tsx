@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { toast } from "sonner";
+import { toast } from "@/lib/notes";
 import { format } from "date-fns";
 import { Pause, Play, Plus, Trash2 } from "lucide-react";
 import { PageHeader } from "@/components/AppLayout";
