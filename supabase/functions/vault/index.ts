@@ -202,8 +202,10 @@ serve(async (req, body) => {
     if (!acc) throw new HttpError(404, "Account not found");
     const keys = await userKeys(admin, user.id);
     await storePassword(admin, keys, accountId, password);
+    // a password the user changed on the site goes on the password manager update list (/password-manager)
+    if (body.changed === true) await admin.from("accounts").update({ password_changed_at: new Date().toISOString(), in_use: "yes" }).eq("id", accountId);
     await admin.rpc("refresh_reuse", { p_user: user.id });
-    await logEvent(admin, user.id, accountId, "password_saved", `Saved a new password for ${acc.site_name}`);
+    await logEvent(admin, user.id, accountId, "password_saved", body.changed === true ? `You changed the password for ${acc.site_name}; BEraced saved the new one` : `Saved a new password for ${acc.site_name}`);
     return await checkPasswords(admin, user.id, 20_000, [accountId]);
   }
 

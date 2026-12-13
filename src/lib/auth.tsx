@@ -13,6 +13,7 @@ export interface Profile {
   is_admin: boolean;
   notify_push: boolean;
   notify_email: boolean;
+  weekly_email?: boolean;
   notify_sms: boolean;
   phone: string | null;
   sms_opt_in_at: string | null;

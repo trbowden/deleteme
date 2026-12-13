@@ -9,3 +9,4 @@ supabase/functions/node_modules
 runner/node_modules
 runner/.wrangler
 *.csv
+runner/probe/results.json

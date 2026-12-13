@@ -307,3 +307,40 @@ begin
   if lim is not null and public.email_account_in_plan(fid) then raise exception 'an address past the plan limit counts as in plan'; end if;
   delete from public.google_accounts where source = 'found' and user_id = '00000000-0000-0000-0000-00000000000a';
 end $$;
+
+-- clean slate: people-search opt-outs are private, the robot report is for admins, "still use it?" is checked
+select null from pg_temp.as_user('00000000-0000-0000-0000-00000000000a');
+set role authenticated;
+insert into public.broker_optouts (user_id, broker) values ('00000000-0000-0000-0000-00000000000a', 'spokeo');
+update public.accounts set in_use = 'no' where domain = 'dropbox.com';
+do $$ begin
+  begin
+    insert into public.broker_optouts (user_id, broker) values ('00000000-0000-0000-0000-00000000000b', 'whitepages');
+    raise exception 'a user could write another user''s opt-outs';
+  exception when insufficient_privilege then null;
+  end;
+  begin
+    perform public.robot_report(7);
+    raise exception 'a user could read the robot report';
+  exception when insufficient_privilege then null;
+  end;
+  begin
+    update public.accounts set in_use = 'maybe' where domain = 'dropbox.com';
+    raise exception 'bad in_use accepted';
+  exception when check_violation then null;
+  end;
+  assert (select in_use = 'no' from public.my_accounts where domain = 'dropbox.com'), 'in_use shows in my_accounts';
+end $$;
+reset role;
+select null from pg_temp.as_user('00000000-0000-0000-0000-00000000000b');
+set role authenticated;
+do $$ begin
+  assert (select count(*) from public.broker_optouts) = 0, 'opt-outs are private';
+end $$;
+reset role;
+select set_config('request.jwt.claim.sub', '', false), set_config('request.jwt.claim.role', 'service_role', false);
+do $$ begin
+  assert (public.robot_report(7)->>'open_live')::int >= 0, 'robot report runs';
+end $$;
+select set_config('request.jwt.claim.role', '', false);
+delete from public.broker_optouts;

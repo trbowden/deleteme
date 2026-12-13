@@ -10,6 +10,9 @@ import TwoStep from "@/pages/TwoStep";
 import Welcome from "@/pages/Welcome";
 import Dashboard from "@/pages/Dashboard";
 import ManagerUpdate from "@/pages/ManagerUpdate";
+import Fix from "@/pages/Fix";
+import PeopleSearch from "@/pages/PeopleSearch";
+import Protect from "@/pages/Protect";
 import EmailAccounts from "@/pages/EmailAccounts";
 import Import from "@/pages/Import";
 import Inventory from "@/pages/Inventory";
@@ -64,10 +67,14 @@ export default function App() {
             <Route path="/oauth/microsoft" element={<OAuthGoogle provider="microsoft" />} />
             <Route path="/terms" element={<Legal page="terms" />} />
             <Route path="/privacy" element={<Legal page="privacy" />} />
+            <Route path="/security" element={<Protect standalone />} />
             <Route path="/welcome" element={<Gate><Welcome /></Gate>} />
             <Route element={<Gate><AppLayout /></Gate>}>
               <Route path="/dashboard" element={<Dashboard />} />
               <Route path="/password-manager" element={<ManagerUpdate />} />
+              <Route path="/fix" element={<Fix />} />
+              <Route path="/people-search" element={<PeopleSearch />} />
+              <Route path="/how-we-protect-you" element={<Protect />} />
               <Route path="/email-accounts" element={<EmailAccounts />} />
               <Route path="/google-accounts" element={<KeepQuery to="/email-accounts" />} />
               <Route path="/import" element={<Import />} />

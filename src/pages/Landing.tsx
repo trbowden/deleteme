@@ -41,7 +41,7 @@ export default function Landing() {
         <div className="mt-6"><PricingTable interval={interval} action={(p) => <Button size="sm" variant={p.id === "plus" ? "default" : "outline"} asChild><Link to={`/signup${p.id === "free" ? "" : `?plan=${p.id}`}`}>{p.id === "free" ? "Start free" : `Choose ${p.name}`}</Link></Button>} /></div>
       </section>
       <footer className="border-t py-6 text-center text-sm text-muted-foreground">
-        <CheckCircle2 className="mr-1 inline h-4 w-4" /> A Market Platform Pro app · <Link to="/terms" className="underline">Terms</Link> · <Link to="/privacy" className="underline">Privacy</Link>
+        <CheckCircle2 className="mr-1 inline h-4 w-4" /> A Market Platform Pro app · <Link to="/terms" className="underline">Terms</Link> · <Link to="/privacy" className="underline">Privacy</Link> · <Link to="/security" className="underline">How we protect you</Link>
       </footer>
     </div>
   );

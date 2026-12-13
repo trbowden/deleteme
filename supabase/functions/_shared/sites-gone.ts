@@ -51,3 +51,23 @@ export async function forgetGoneSite(admin: SupabaseClient, userId: string, acco
   await admin.rpc("refresh_reuse", { p_user: userId });
   await logEvent(admin, userId, accountId, "site_forgotten", `Removed ${acc.site_name} from your list, and deleted its saved password from BEraced`);
 }
+
+/** Clears every account on the user's list whose site is gone (the Today screen's one click). */
+export async function forgetAllGoneSites(admin: SupabaseClient, userId: string): Promise<number> {
+  const { data: rows, error } = await admin.from("accounts").select("id, site_name").eq("user_id", userId)
+    .not("status", "in", `(${CLOSED.join(",")})`).eq("site_check->>verdict", "gone").limit(5000);
+  if (error) throw error;
+  const ids = (rows ?? []).map((r) => r.id);
+  if (!ids.length) return 0;
+  for (let i = 0; i < ids.length; i += 200) {
+    const part = ids.slice(i, i + 200);
+    await admin.from("credentials").delete().eq("user_id", userId).in("account_id", part);
+    await admin.from("accounts").update({
+      status: "site_gone", has_password: false, compromised: false, compromised_count: 0, weak: false, strength: null,
+      done_at: new Date().toISOString(), status_reason: "Removed from your list. BEraced deleted its saved password.",
+    }).eq("user_id", userId).in("id", part);
+  }
+  await admin.rpc("refresh_reuse", { p_user: userId });
+  await logEvent(admin, userId, null, "site_forgotten", `Cleared ${ids.length} dead site${ids.length === 1 ? "" : "s"} from your list, and deleted their saved passwords from BEraced`);
+  return ids.length;
+}

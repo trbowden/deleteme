@@ -24,7 +24,7 @@ const SITE_FILTER: [string, string][] = [["problem", "Any site problem"], ["gone
 
 const risk = (a: InvRow) => (a.compromised ? 100 : 0) + (a.breaches?.length ? 40 : 0) + Math.min(a.reused_count, 10) * 5 + (a.weak ? 10 : 0);
 
-export default function Inventory() {
+export default function Inventory({ embedded = false }: { embedded?: boolean }) {
   const [params, setParams] = useSearchParams();
   const rows = useRows<InvRow[]>(["accounts", "inventory"], () => supabase.from("my_accounts").select("id,site_name,domain,url,username,compromised,compromised_count,reused_count,weak,breaches,has_password,last_used_at,chosen_action,status,status_reason,difficulty,google_account_ids,automated_actions,updated_at,site_check,site_check_due,sign_in_check_due").limit(5000));
   const gas = useRows<{ id: string; label: string; color: string }[]>(["google_accounts", "list"], () => supabase.from("google_accounts").select("id,label,color").order("created_at"));
@@ -70,9 +70,9 @@ export default function Inventory() {
 
   return (
     <div>
-      <PageHeader title="Accounts" subtitle="Every login from your email accounts and password files, riskiest first. Choose what should happen to each one; nothing is deleted until you confirm that site."
-        actions={<Button variant="outline" asChild><Link to="/dashboard">Run checks from the Dashboard</Link></Button>} />
-      <WorkInProgress variant="compact" />
+      {!embedded && <PageHeader title="All accounts" subtitle="Every login from your email accounts and password files, riskiest first. Open one to see what BEraced found and what you can do."
+        actions={<Button asChild><Link to="/fix">Fix 5 today</Link></Button>} />}
+      {!embedded && <WorkInProgress variant="compact" />}
       {problems > 0 && (
         <div className="mb-3 flex flex-wrap items-center gap-2 rounded-lg border bg-amber-50 p-3 text-sm">
           <Globe className="h-4 w-4" />

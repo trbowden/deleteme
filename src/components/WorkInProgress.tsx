@@ -127,7 +127,7 @@ export function WorkInProgress({ variant = "full" }: { variant?: "full" | "compa
       <div className="mt-4 grid grid-cols-2 gap-3 md:grid-cols-6">
         <Tile icon={<CheckCircle2 className="h-4 w-4 text-sky-600" />} label="Accounts checked" value={s.done} sub={`of ${s.total || s.done}`} />
         <Tile icon={<Bot className="h-4 w-4 text-emerald-600" />} label="Signed in" value={found} sub="password still works" />
-        <Tile icon={<Trash2 className="h-4 w-4 text-emerald-700" />} label="Can delete for you" value={s.tally.can_delete} sub="a way to close found" tone="text-emerald-700" />
+        <Tile icon={<Trash2 className="h-4 w-4 text-emerald-700" />} label="Way to close found" value={s.closeFound} sub="settings, help page or privacy contact" tone="text-emerald-700" />
         <Tile icon={<KeyRound className="h-4 w-4 text-amber-600" />} label="Worth a look" value={s.tally.password_refused + s.tally.needs_you} sub="refused, or needs you" tone="text-amber-700" />
         <Tile icon={<Clock className="h-4 w-4 text-violet-600" />} label="Your time saved" value={hours(s.done * HAND_MINUTES)} sub={`about ${HAND_MINUTES} min a site by hand`} />
         <Tile icon={<BookOpen className="h-4 w-4 text-slate-600" />} label="Sites BEraced knows" value={learned} sub="learned sign-ins, shared" />

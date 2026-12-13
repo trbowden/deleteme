@@ -29,9 +29,9 @@ import { logEvent } from "../_shared/events.ts";
 import { notify } from "../_shared/notify.ts";
 import { strength } from "../_shared/strength.ts";
 import { isNetworkError } from "../_shared/sitecheck.ts";
-import { checkAccountSite, forgetGoneSite } from "../_shared/sites-gone.ts";
+import { checkAccountSite, forgetAllGoneSites, forgetGoneSite } from "../_shared/sites-gone.ts";
 import { isSensitiveSite } from "../_shared/sensitive.ts";
-import { sameSite, signInRecipeSteps } from "../_shared/signin-recipe.ts";
+import { hostOf, PRIVACY_PLATFORM, sameSite, signInRecipeSteps } from "../_shared/signin-recipe.ts";
 
 const ACTIONS: AutoAction[] = ["remove_data", "export_data", "change_password", "delete_account"];
 
@@ -192,7 +192,16 @@ serve(async (req, body) => {
       // deno-lint-ignore no-explicit-any
       const r = (body.report ?? {}) as any;
       const ab = (v: unknown) => (v === "yes" || v === "no" ? v : "unknown");
-      const problems = ["none", "password_refused", "no_account", "needs_code", "captcha", "blocked", "other"];
+      const problems = ["none", "password_refused", "no_account", "needs_code", "captcha", "blocked", "no_form", "unclear", "unreachable", "other_domain", "other"];
+      // a way to close found on the site's public pages (runner findClose): same-site pages only, except
+      // a privacy request form, which may sit on a known privacy platform; the email is shown to the user
+      const c = (r.close ?? {}) as Record<string, unknown>;
+      const page = (v: unknown, offSiteOk = false) => typeof v === "string" && /^https:\/\//.test(v) && (sameSite(v, domain) || offSiteOk) ? v.slice(0, 500) : "";
+      const close = {
+        help_page: page(c.help_page), privacy_form: page(c.privacy_form, typeof c.privacy_form === "string" && PRIVACY_PLATFORM.test(hostOf(c.privacy_form))),
+        privacy_email: typeof c.privacy_email === "string" && /^[^\s@<>]{1,64}@[a-z0-9.-]+\.[a-z]{2,}$/i.test(c.privacy_email) ? c.privacy_email.toLowerCase() : "",
+        privacy_url: page(c.privacy_url), change_password: page(c.change_password),
+      };
       const deletePage = typeof r.delete_page === "string" && /^https:\/\//.test(r.delete_page) && sameSite(r.delete_page, domain) ? r.delete_page.slice(0, 500) : "";
       const at = new Date().toISOString();
       const report = {
@@ -200,11 +209,14 @@ serve(async (req, body) => {
         can_delete: ab(r.can_delete), can_remove_data: ab(r.can_remove_data), can_change_password: ab(r.can_change_password), can_export: ab(r.can_export),
         two_step: ["on", "off"].includes(r.two_step) ? r.two_step : "unknown", delete_page: deletePage,
         summary: String(r.summary ?? "").slice(0, 600), teach: r.teach === true, how: item.mode === "teach" ? "taught" : "built-in", at, domain,
+        close,
       };
       await admin.from("accounts").update({ sign_in_check: report, sign_in_checked_at: at }).eq("id", acc.id);
-      if (deletePage) {
+      // what BEraced learned about closing accounts on this site is shared with every user (blanks only)
+      const share: [string, string][] = [["delete_url", deletePage || close.help_page], ["privacy_email", close.privacy_email], ["privacy_url", close.privacy_url], ["privacy_form_url", close.privacy_form], ["change_password_url", close.change_password]];
+      if (share.some(([, v]) => v)) {
         await admin.from("site_directory").upsert({ domain, name: acc.site_name, source: "deleteme" }, { onConflict: "domain", ignoreDuplicates: true });
-        await admin.from("site_directory").update({ delete_url: deletePage }).eq("domain", domain).is("delete_url", null);
+        for (const [col, v] of share) if (v) await admin.from("site_directory").update({ [col]: v }).eq("domain", domain).is(col, null);
       }
       // what the toolbox learned: which moves found the form, and the site's sign-in recipe
       const moves = (Array.isArray(body.moves) ? body.moves : []).filter((m: unknown) => typeof m === "string" && /^[a-z_:/.-]{1,60}$/i.test(m)).slice(0, 40) as string[];
@@ -362,6 +374,11 @@ serve(async (req, body) => {
     if (!a) throw new HttpError(404, "Account not found");
     await forgetGoneSite(admin, user.id, accountId);
     return { ok: true };
+  }
+
+  if (action === "site_forget_all") {
+    // the Today screen's "Clear dead sites": every account whose site the check found gone
+    return { cleared: await forgetAllGoneSites(admin, user.id) };
   }
 
   if (action === "check_start") {

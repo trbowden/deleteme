@@ -39,3 +39,14 @@ export function signInRecipeSteps(steps: any[], domain: string): Record<string, 
   // useful only if it types the password
   return out.some((s) => s.value === "{{password}}") && "goto" in (out[0] ?? {}) ? out : [];
 }
+
+/** Privacy request platforms a site may send its users to (the user opens these, never the robot). */
+export const PRIVACY_PLATFORM = /(^|\.)(onetrust\.com|trustarc\.com|truyo\.com|transcend\.io|ketch\.com|osano\.com|securiti\.ai|privacy\.microsoft\.com|wirewheel\.io|datagrail\.io|mineos\.ai|didomi\.io|termly\.io|iubenda\.com)$/i;
+
+export function hostOf(url: string): string {
+  try {
+    return new URL(url).hostname.toLowerCase();
+  } catch {
+    return "";
+  }
+}
