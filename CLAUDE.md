@@ -29,6 +29,14 @@ automated actions on other sites, and anything hard to undo.
   refused. When the site check found the old address now sends visitors to a new one, runs use that new domain
   (`workDomain()`, `app_settings.follow_moved_sites`). Who may start them is
   `app_settings.ai_runs` (Admin). Claude is called only from edge functions (`_shared/claude.ts`).
+- Built-in sign-in checks (Tim, 2026-12-12): sign-in checks never use Claude. The runner's toolbox
+  (`runner/src/signin.ts`, run by `runner/src/builtin.ts`, `run_items.mode = 'builtin'`) finds the sign-in form with
+  known moves (the best first, from `builtin_move_stats`), sends the password at most once, reads account pages by
+  opening links only (never ones that could change something), and saves a working sign-in as the site's recipe for
+  everyone (`recipes.action = 'sign_in_check'`, source `builtin`; checked by `_shared/signin-recipe.ts`). Sites it
+  can't learn are shown once by a user ("Show BEraced once", mode `teach`): the runner records which buttons they
+  press and which kind of box they type in, never what they type (source `taught`). Who may start checks is
+  `app_settings.sign_in_checks` (Admin). Built-in checks don't count against the plan's monthly runs.
 - Sign-in checks pause and skip (Tim, 2026-12-12): automatic checks never include bank, broker, finance or
   government sites (`isSensitiveSite`, `_shared/sensitive.ts`); the user starts those from the account page. Each
   user can pause their round (`profiles.sign_in_checks_paused`, `check_pause`); with Claude runs Off in Admin the
