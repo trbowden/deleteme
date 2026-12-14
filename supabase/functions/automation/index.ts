@@ -31,6 +31,9 @@ import { strength } from "../_shared/strength.ts";
 import { isNetworkError } from "../_shared/sitecheck.ts";
 import { checkAccountSite, forgetAllGoneSites, forgetGoneSite } from "../_shared/sites-gone.ts";
 import { isSensitiveSite } from "../_shared/sensitive.ts";
+
+/** When the robot last got better at a kind of failure; checks that failed before then are checked again by "Check my accounts". */
+const ROBOT_UPDATED_AT = "2026-12-14T14:45:00Z";
 import { hostOf, PRIVACY_PLATFORM, sameSite, signInRecipeSteps } from "../_shared/signin-recipe.ts";
 
 const ACTIONS: AutoAction[] = ["remove_data", "export_data", "change_password", "delete_account"];
@@ -400,7 +403,7 @@ serve(async (req, body) => {
     // (2026-12-13: no "close" in the report); banks, brokers and government sites are left for the user to
     // start by hand (isSensitiveSite)
     const { data: cands, error } = await admin.from("accounts").select("id, domain, site_name").eq("user_id", user.id).eq("has_password", true)
-      .or("sign_in_checked_at.is.null,sign_in_check->>failed.eq.true,sign_in_check->close.is.null").not("status", "in", "(done,deactivated,ignored,site_gone)").limit(5000);
+      .or(`sign_in_checked_at.is.null,sign_in_check->>failed.eq.true,sign_in_check->close.is.null,and(sign_in_check->>problem.in.(no_form,unclear,unreachable,other,other_domain),sign_in_checked_at.lt.${ROBOT_UPDATED_AT})`).not("status", "in", "(done,deactivated,ignored,site_gone)").limit(5000);
     if (error) throw error;
     const ids = (cands ?? []).filter((a) => !isSensitiveSite(a.domain, a.site_name)).map((a) => a.id as string);
     for (let i = 0; i < ids.length; i += 200) {
