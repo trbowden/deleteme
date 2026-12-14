@@ -23,3 +23,18 @@ export function isSensitiveSite(domain: string, name = ""): boolean {
   const label = d.split(".").slice(0, -1).join(".");
   return WORDS.test(label) || /(fcu|creditunion)$/.test(label.split(".").pop() ?? "") || /\b(bank|credit union|brokerage|mortgage)\b/i.test(name);
 }
+
+// Email and Apple ID accounts (Tim, 2026-12-14): Google, Apple and Microsoft block robot sign-ins and can warn the
+// user about a suspicious sign-in. BEraced reaches these mailboxes through the Email accounts page instead.
+const EMAIL_PROVIDERS = [
+  "google.com", "gmail.com", "apple.com", "icloud.com", "me.com", "mac.com", "microsoft.com", "microsoftonline.com", "live.com",
+  "outlook.com", "hotmail.com", "msn.com", "yahoo.com", "aol.com", "proton.me", "protonmail.com",
+];
+
+export function isEmailProvider(domain: string): boolean {
+  const d = domain.toLowerCase().replace(/^www\./, "");
+  return EMAIL_PROVIDERS.some((x) => d === x || d.endsWith(`.${x}`));
+}
+
+/** Left out of automatic sign-in checks: the user starts these from the account's page. */
+export const skipAutoCheck = (domain: string, name = "") => isSensitiveSite(domain, name) || isEmailProvider(domain);

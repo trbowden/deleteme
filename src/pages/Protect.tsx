@@ -10,7 +10,7 @@ const POINTS = [
   { icon: ShieldCheck, t: "Two-step sign-in guards them", d: "BEraced won't show, save or use a password until you've signed in with a code from your phone as well as your password." },
   { icon: Eye, t: "Every use is on record", d: "Each time a password is shown or used, it's written in your Activity log, so you can see exactly when and why." },
   { icon: Bot, t: "The robot is careful", d: "It types a password only into that account's own website, sends it at most once, and while checking it never presses anything that deletes, saves or changes. Deleting an account always waits for your OK. The AI assistant never sees your passwords." },
-  { icon: KeyRound, t: "You stay in charge", d: "Nothing is closed or deleted until you confirm that site. Banks, brokers and government sites are never checked automatically." },
+  { icon: KeyRound, t: "You stay in charge", d: "Nothing is closed or deleted until you confirm that site. Banks, brokers, government sites and your email accounts are never checked automatically." },
   { icon: Trash2, t: "Leave whenever you like", d: "We don't sell your data or use it for advertising. You can delete your BEraced account and everything in it from Settings at any time." },
 ];
 

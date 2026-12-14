@@ -13,3 +13,11 @@ describe("sites the robot leaves alone unless asked", () => {
     }
   });
 });
+
+import { isEmailProvider, skipAutoCheck } from "@shared/sensitive.ts";
+describe("email accounts", () => {
+  it("leaves email and Apple ID accounts out of automatic checks", () => {
+    for (const d of ["google.com", "accounts.google.com", "apple.com", "me.com", "login.microsoftonline.com", "yahoo.com"]) expect(skipAutoCheck(d), d).toBe(true);
+    for (const d of ["hertz.com", "dropbox.com", "github.com"]) expect(isEmailProvider(d), d).toBe(false);
+  });
+});

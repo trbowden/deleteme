@@ -38,7 +38,7 @@ automated actions on other sites, and anything hard to undo.
   press and which kind of box they type in, never what they type (source `taught`). Who may start checks is
   `app_settings.sign_in_checks` (Admin). Built-in checks don't count against the plan's monthly runs.
 - Sign-in checks pause and skip (Tim, 2026-12-12): automatic checks never include bank, broker, finance or
-  government sites (`isSensitiveSite`, `_shared/sensitive.ts`); the user starts those from the account page. Each
+  government sites (`isSensitiveSite`, `_shared/sensitive.ts`), nor email and Apple ID accounts (`isEmailProvider`, 2026-12-14); the user starts those from the account page. Each
   user can pause their round (`profiles.sign_in_checks_paused`, `check_pause`); with Claude runs Off in Admin the
   tick starts nothing and keeps the queue. Claude costs money: don't start or resume checks without Tim's go.
 - Email accounts (`google_accounts` table, `provider` column): Google (Gmail API), Microsoft (Graph, secrets
