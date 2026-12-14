@@ -32,6 +32,31 @@ export type PageKind = "captcha" | "needs_code" | "password_refused" | "no_accou
 const REFUSED = /(incorrect|wrong|invalid|not valid)\b[^.]{0,40}\b(password|credentials|sign.?in|log.?in|details)|password\b[^.]{0,30}\b(incorrect|wrong|invalid|doesn'?t match|did ?n[o']t match|not correct)|(email|username) (and|or) password (is|are|was|were) (incorrect|wrong|invalid)|too many (failed )?(attempts|tries)/;
 const NO_ACCOUNT = /(no|couldn'?t find (an|your)|can'?t find (an|your)|unable to find (an|your)) account|account (does not|doesn'?t) exist|(isn'?t|is not|not) registered|we don'?t recognize (that|this|your) (email|username)|no user (found|with)|user (does not|doesn'?t) exist|create (an|your) account to continue/;
 const CODE = /(verification|security|sign.?in|login|one.?time|6.?digit) code|enter the code|we (sent|texted|emailed) (you )?a code|code (we|was) sent|authenticator app|approve (the|this) sign.?in|check your (phone|email) (to|for)/;
+// Looser signs used only after the password was sent (Tim, 2026-12-14: "answer unclear" was 18% of checks).
+const REFUSED_MORE = /(doesn'?t|does not|did ?n[o']t) match (our records|any account|an account)|(log ?in|sign ?in|login|authentication) (failed|unsuccessful|error)|unable to (log|sign) ?in|(couldn'?t|could not|can'?t|cannot) (log|sign) you in|didn'?t recognize|invalid (login|credentials|username or password|email or password)|check your (password|credentials|login details|(email|username) and password)|(email|username|password) (you entered|provided) (is|was) (incorrect|wrong|invalid|not)/;
+const ACCOUNT_LINK = /^\s*(my account|your account|account settings|account|profile|my profile|settings|dashboard|my orders|your orders|orders|order history|subscriptions|billing|security settings|privacy settings|preferences)\s*$/i;
+const ACCOUNT_URL = /\/(account|accounts|my-?account|profile|dashboard|settings|home|feed|member|members|customer|user|me)(\/|$|\?|#)/i;
+
+/** Signs the page belongs to someone signed in: account links or an account-area address. */
+export function looksSignedIn(s: PageState): boolean {
+  if (s.signOut) return true;
+  const accountLinks = s.links.filter((l) => ACCOUNT_LINK.test(l.text)).length;
+  return accountLinks >= 2 || (accountLinks >= 1 && ACCOUNT_URL.test(s.url));
+}
+
+/** Who runs a sign-in page on another company's site, in words a user knows. */
+export function signInProvider(url: string): string {
+  let host = "";
+  try { host = new URL(url).hostname.toLowerCase(); } catch { return "another company"; }
+  const known: [RegExp, string][] = [
+    [/(^|\.)google\.com$/, "Google"], [/(^|\.)(microsoftonline|live|microsoft)\.com$/, "Microsoft"], [/(^|\.)apple\.com$/, "Apple"],
+    [/(^|\.)facebook\.com$/, "Facebook"], [/(^|\.)amazon\.[a-z.]+$/, "Amazon"], [/(^|\.)yahoo\.com$/, "Yahoo"], [/(^|\.)paypal\.com$/, "PayPal"],
+    [/(^|\.)(github)\.com$/, "GitHub"], [/(^|\.)(twitter|x)\.com$/, "X (Twitter)"], [/(^|\.)linkedin\.com$/, "LinkedIn"],
+  ];
+  for (const [re, name] of known) if (re.test(host)) return name;
+  return host || "another company";
+}
+
 const CAPTCHA = /verify (that )?you('re| are) (a )?human|are you a robot|i'?m not a robot|complete the (security )?(check|challenge)|press (&|and) hold|unusual traffic|checking your browser/;
 
 /** What kind of page this is. `submitted` is true once the password has been sent. */
@@ -41,9 +66,11 @@ export function classify(s: PageState, submitted: boolean): PageKind {
   if (submitted) {
     if (REFUSED.test(s.errorText) || (s.pass && REFUSED.test(text))) return "password_refused";
     if (NO_ACCOUNT.test(s.errorText) || (s.pass && NO_ACCOUNT.test(text))) return "no_account";
+    if (s.pass && (REFUSED_MORE.test(s.errorText) || REFUSED_MORE.test(s.bodyText.slice(0, 3000)))) return "password_refused";
   } else if (NO_ACCOUNT.test(s.errorText)) return "no_account";
   if (s.codeField || (!s.pass && CODE.test(s.errorText + " " + s.bodyText.slice(0, 1500)))) return "needs_code";
   if (s.signOut && !s.pass) return "signed_in";
+  if (submitted && !s.pass && !s.codeField && looksSignedIn(s)) return "signed_in";
   if (s.pass) return "password_form";
   if (s.user) return "email_first";
   // the form went away after the password was sent, with no error and no code: signed in

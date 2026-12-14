@@ -4,14 +4,15 @@ import { supabase, useRows } from "@/hooks/useDb";
 const TARGETS = { answer: 70, close: 80 };
 
 interface Report {
-  days: number; checked: number; answered: number; signed_in: number; by_problem: Record<string, number>;
+  days: number; checked: number; answered: number; allowing?: number; signed_in: number;
+  failing_sites?: { domain: string; problem: string; n: number }[]; by_problem: Record<string, number>;
   open_live: number; close_known: number; learned_sites: number;
 }
 
 const WORDS: Record<string, string> = {
   none: "signed in", password_refused: "password refused (a real answer)", no_account: "no account (a real answer)", needs_code: "asked for a code (a real answer)",
   captcha: "puzzle (CAPTCHA)", blocked: "site turned the robot away", no_form: "couldn't find the sign-in form", unclear: "sent the password, answer unclear",
-  unreachable: "couldn't open the site", other_domain: "signs in on another company's site", other: "other (older checks)",
+  unreachable: "couldn't open the site", other_domain: "signs in through another company (a real answer)", other: "other (older checks)",
 };
 
 const pct = (a: number, b: number) => (b ? Math.round((100 * a) / b) : 0);
@@ -21,13 +22,15 @@ export function RobotReport() {
   const r = useRows<Report>(["robot_report"], () => supabase.rpc("robot_report", { p_days: 7 }));
   if (!r.data) return <p className="text-muted-foreground">Loading…</p>;
   const d = r.data;
-  const answer = pct(d.answered, d.checked);
+  // the target counts only sites that allow robots: no puzzle, not turned away (Tim, 2026-12-14)
+  const base = d.allowing ?? d.checked;
+  const answer = pct(d.answered, base);
   const close = pct(d.close_known, d.open_live);
   return (
     <div className="space-y-4">
       <div className="grid gap-3 sm:grid-cols-2">
         <Meter title="Definite answer" value={answer} target={TARGETS.answer}
-          note={`${d.answered} of ${d.checked} sign-in checks in the last ${d.days} days signed in, or the site said the password was refused, there's no account, or it asked for a code.`} />
+          note={`${d.answered} of ${base} sign-in checks in the last ${d.days} days on sites that allow robots signed in, or the site said the password was refused, there's no account, it asked for a code, or it signs in through another company. Sites with a puzzle or that turned the robot away (${d.checked - base}) are left out. Of all ${d.checked} checks: ${pct(d.answered, d.checked)}%.`} />
         <Meter title="Way to close known" value={close} target={TARGETS.close}
           note={`${d.close_known} of ${d.open_live} open accounts on working sites have a known way to close: account settings, a help page, a request form or a privacy email.`} />
       </div>
@@ -39,6 +42,16 @@ export function RobotReport() {
           ))}
           {!d.checked && <li className="text-muted-foreground">No checks in the last {d.days} days.</li>}
         </ul>
+        {!!d.failing_sites?.length && (
+          <details className="mt-3 text-sm">
+            <summary className="cursor-pointer font-medium">Sites that failed most ({d.failing_sites.length})</summary>
+            <ul className="mt-2 space-y-1">
+              {d.failing_sites.map((f) => (
+                <li key={f.domain + f.problem} className="flex justify-between gap-4"><span>{f.domain} <span className="text-muted-foreground">({WORDS[f.problem] ?? f.problem})</span></span><span className="tabular-nums">{f.n}</span></li>
+              ))}
+            </ul>
+          </details>
+        )}
         <p className="mt-3 text-sm text-muted-foreground">Sites with a learned sign-in, shared by everyone: {d.learned_sites}.</p>
       </div>
     </div>

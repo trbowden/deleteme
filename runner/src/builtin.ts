@@ -7,6 +7,7 @@ import { hostAllowed, usesSecret, type Job, type Step } from "./recipe";
 import {
   classify, closeLinks, COLLECT_JS, findCloseWays, type CloseWays, findAbilities, learnedSteps, RECORD_JS, recordingUsable, SCAN_JS, settingsLinks,
   stepsFromRecording, type Findings, type PageKind, type PageState, type Recorded,
+  signInProvider,
 } from "./signin";
 import { runStep } from "./index";
 import { findSignIn, type Driver } from "./find";
@@ -169,8 +170,10 @@ async function signIn(page: Page, job: Job, say: (t: string) => Promise<void>): 
   await sleep(2500);
   let after = await scan(page).catch(() => null);
   let kind: Outcome = after ? classify(after, true) : "unclear";
-  if (kind === "password_form" || kind === "other") {
-    await sleep(3500);
+  // slow sites: look again a few times (about 15 seconds in all) before calling it unclear
+  for (const wait of [3500, 4000, 5000]) {
+    if (kind !== "password_form" && kind !== "other") break;
+    await sleep(wait);
     after = await scan(page).catch(() => null);
     kind = after ? classify(after, true) : "unclear";
   }
@@ -207,6 +210,9 @@ async function lookAround(page: Page, job: Job, say: (t: string) => Promise<void
  * request form or the privacy contact, and the site's change-password page (/.well-known/change-password).
  * Opens links only, on the account's own domain; never clicks a button.
  */
+/** Where sites usually keep their privacy and help pages, tried when the home page links none. */
+const CLOSE_PATHS = ["/privacy", "/privacy-policy", "/legal/privacy", "/privacy-notice", "/help", "/support", "/faq", "sub:help", "sub:support"];
+
 async function findClose(page: Page, job: Job, say: (t: string) => Promise<void>): Promise<CloseWays> {
   const allowed = job.allowed_domain;
   const pages: PageState[] = [];
@@ -227,7 +233,28 @@ async function findClose(page: Page, job: Job, say: (t: string) => Promise<void>
       }
     }
   }
-  const ways = findCloseWays(pages, allowed);
+  let ways = findCloseWays(pages, allowed);
+  // nothing linked from the home page: try the usual addresses of privacy and help pages
+  if (!ways.help_page && !ways.privacy_form && !ways.privacy_email) {
+    const tried = new Set(pages.map((p) => p.url.split("#")[0]));
+    for (const url of CLOSE_PATHS.map((p) => p.startsWith("sub:") ? `https://${p.slice(4)}.${allowed}/` : `https://${allowed}${p}`)) {
+      if (Date.now() > deadline || pages.length >= 8) break;
+      if (tried.has(url) || !(await go(page, url, allowed))) continue;
+      const st = await scan(page).catch(() => null);
+      if (!st || /not found|404|page (doesn'?t|does not) exist/.test(st.bodyText.slice(0, 400))) continue;
+      tried.add(st.url.split("#")[0]);
+      pages.push(st);
+      for (const more of closeLinks(st, allowed, 2)) {
+        if (tried.has(more) || Date.now() > deadline || pages.length >= 8) continue;
+        tried.add(more);
+        if (!(await go(page, more, allowed))) continue;
+        const st2 = await scan(page).catch(() => null);
+        if (st2) pages.push(st2);
+      }
+      ways = findCloseWays(pages, allowed);
+      if (ways.help_page || ways.privacy_form || ways.privacy_email) break;
+    }
+  }
   if (!ways.change_password && Date.now() < deadline) {
     // the standard address that sends you to a site's change-password page (W3C well-known URL)
     if (await go(page, `https://${allowed}/.well-known/change-password`, allowed)) {
@@ -241,7 +268,7 @@ async function findClose(page: Page, job: Job, say: (t: string) => Promise<void>
   return ways;
 }
 
-function summary(kind: Outcome, f: Findings | null, site: string): string {
+function summary(kind: Outcome, f: Findings | null, site: string, url = ""): string {
   if (kind === "no_account") return `${site} says there's no account with your sign-in.`;
   if (kind === "password_refused") return `${site} refused the saved password.`;
   if (kind === "signed_in" && f) {
@@ -252,7 +279,10 @@ function summary(kind: Outcome, f: Findings | null, site: string): string {
   if (kind === "unclear") return `${site} didn't say whether the sign-in worked. Show BEraced the way once so it learns what success looks like.`;
   if (kind === "unreachable") return `BEraced couldn't open ${site}.`;
   if (kind === "blocked") return `${site} turned BEraced's browser away. Show BEraced the way once, or check this one yourself.`;
-  if (kind === "other_domain") return `${site} signs you in on another company's website, so BEraced won't send your password there. Check this one yourself.`;
+  if (kind === "other_domain") {
+    const who = signInProvider(url);
+    return `${site} signs you in through ${who}, so BEraced doesn't send your password there. Sign in to ${site} with ${who} to close it or check its settings.`;
+  }
   return "";
 }
 
@@ -269,7 +299,7 @@ async function report(h: Helpers, job: Job, r: SignInResult, f: Findings | null,
       signed_in: r.kind === "signed_in", problem: PROBLEM[r.kind],
       can_delete: f?.can_delete ?? "unknown", can_remove_data: f?.can_remove_data ?? "unknown", can_change_password: f?.can_change_password ?? "unknown",
       can_export: f?.can_export ?? "unknown", two_step: f?.two_step ?? "unknown", delete_page: f?.delete_page ?? "",
-      summary: summary(r.kind, f, job.site.name), teach: r.kind === "no_form" || r.kind === "unclear" || r.kind === "blocked",
+      summary: summary(r.kind, f, job.site.name, r.url), teach: r.kind === "no_form" || r.kind === "unclear" || r.kind === "blocked",
       close: close ?? undefined,
     },
     learned: r.learned, moves: r.moves, found_by: r.found_by, recipe_failed: r.recipe_failed, taught,
