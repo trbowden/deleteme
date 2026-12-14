@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { classify, looksSignedIn, signInProvider, findAbilities, learnedSteps, movesFor, settingsLinks, signInLinks, stepsFromRecording, recordingUsable, type PageState } from "../../runner/src/signin";
-import { signInRecipeSteps } from "@shared/signin-recipe.ts";
+import { classify, isSignInForm, offersSignUp, looksSignedIn, signInProvider, findAbilities, learnedSteps, movesFor, settingsLinks, signInLinks, stepsFromRecording, recordingUsable, type PageState } from "../../runner/src/signin";
+import { signInRecipeSteps, signInStartUrl } from "@shared/signin-recipe.ts";
+import { looksTurnedAway } from "../../runner/src/find";
 
 const page = (p: Partial<PageState>): PageState => ({
   url: "https://example.com/", user: null, pass: null, submit: null, next: null, signInLinks: [], cookie: null,
@@ -109,5 +110,65 @@ describe("after the password is sent (2026-12-14)", () => {
     expect(signInProvider("https://accounts.google.com/o/oauth2")).toBe("Google");
     expect(signInProvider("https://login.microsoftonline.com/x")).toBe("Microsoft");
     expect(signInProvider("https://auth.example-sso.net/")).toBe("auth.example-sso.net");
+  });
+});
+
+describe("only sign-in forms get the user's details (2026-12-14)", () => {
+  it("skips newsletter and sign-up boxes", () => {
+    expect(isSignInForm(page({ user: "#e", formText: "sign up for news*", actionText: "" }))).toBe(false);
+    expect(isSignInForm(page({ user: "#e", formText: "enter your email sign up for github", actionText: "sign up for github" }))).toBe(false);
+    expect(isSignInForm(page({ user: "#e", formText: "get our newsletter", actionText: "subscribe" }))).toBe(false);
+    expect(isSignInForm(page({ user: "#e", pass: "#p", passCount: 2, formText: "email password confirm password" }))).toBe(false);
+    expect(isSignInForm(page({ user: "#e", pass: "#p", formText: "create a password", actionText: "continue" }))).toBe(false);
+    expect(isSignInForm(page({ user: "#e", pass: "#p", formText: "email password", actionText: "create account" }))).toBe(false);
+  });
+  it("keeps real sign-in forms", () => {
+    expect(isSignInForm(page({ user: "#e", pass: "#p", formText: "email password sign in", actionText: "sign in" }))).toBe(true);
+    expect(isSignInForm(page({ user: "#e", pass: "#p" }))).toBe(true);
+    expect(isSignInForm(page({ user: "#e", formText: "email continue", actionText: "continue" }))).toBe(true);
+    expect(isSignInForm(page({ user: "#e", formText: "log in to ibm don't have an account? create an ibmid", actionText: "continue" }))).toBe(true);
+    expect(isSignInForm(page({ user: "#e", formText: "welcome back don't have an account? sign up", actionText: "next" }))).toBe(true);
+    expect(isSignInForm(page({ user: "#e", url: "https://example.com/login" }))).toBe(true);
+    expect(isSignInForm(page({ user: "#e", url: "https://example.com/" }))).toBe(false);
+  });
+  it("reads a new-password page after the email as no account", () => {
+    expect(offersSignUp(page({ pass: "#p", formText: "create a password for your account" }))).toBe(true);
+    expect(offersSignUp(page({ pass: "#p", passCount: 2 }))).toBe(true);
+    expect(offersSignUp(page({ pass: "#p", formText: "enter your password", actionText: "sign in" }))).toBe(false);
+  });
+});
+
+describe("bot walls", () => {
+  it("counts blank pages and bare error codes as turned away", () => {
+    expect(looksTurnedAway(page({ bodyText: "" }))).toBe(true);
+    expect(looksTurnedAway(page({ bodyText: '{"error":{"status-code":"427","message":"none"}}' }))).toBe(true);
+    expect(looksTurnedAway(page({ bodyText: "access denied" }))).toBe(true);
+    expect(looksTurnedAway(page({ bodyText: "welcome to our shop", links: [{ href: "https://example.com/a", text: "a" }] }))).toBe(false);
+  });
+});
+
+describe("where a sign-in check starts", () => {
+  it("never opens sign-up, reset or one-time links from the export", () => {
+    expect(signInStartUrl("https://www.peacocktv.com/reset/750b42525202e59f002478b5fac4ea3ab75c0878", "peacocktv.com")).toBe("https://peacocktv.com");
+    expect(signInStartUrl("https://www.peacocktv.com/partner/sign-up", "peacocktv.com")).toBe("https://peacocktv.com");
+    expect(signInStartUrl("https://i-transact.libertydentalplan.com/iTransact/logon/CreateAccounts.aspx", "libertydentalplan.com")).toBe("https://libertydentalplan.com");
+    expect(signInStartUrl("https://alfursan.saudia.com/reset-password", "saudia.com")).toBe("https://saudia.com");
+    expect(signInStartUrl("http://opencirrus-07739.hpl.hp.com:9000/", "hp.com")).toBe("https://hp.com");
+    expect(signInStartUrl("https://evil.example/login", "hp.com")).toBe("https://hp.com");
+    expect(signInStartUrl(null, "hp.com")).toBe("https://hp.com");
+  });
+  it("keeps ordinary pages, without the query", () => {
+    expect(signInStartUrl("https://github.com/login?return_to=%2Fsettings", "github.com")).toBe("https://github.com/login");
+    expect(signInStartUrl("http://www.att.com/my/", "att.com")).toBe("https://www.att.com/my/");
+  });
+});
+
+describe("after the password (2026-12-14)", () => {
+  it("reads errors written inside the form and puzzles shown after sending", () => {
+    expect(classify(page({ pass: "#p", formText: "email password that password isn't right. try again or reset it. sign in", errorText: "" }), true)).toBe("password_refused");
+    expect(classify(page({ pass: "#p", formText: "email password incorrect password. try again sign in" }), true)).toBe("password_refused");
+    expect(classify(page({ pass: "#p", formText: "we couldn't find an account with that email" }), true)).toBe("no_account");
+    expect(classify(page({ pass: "#p", challenge: true }), true)).toBe("captcha");
+    expect(classify(page({ pass: "#p", challenge: true }), false)).toBe("password_form");
   });
 });

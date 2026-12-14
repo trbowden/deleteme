@@ -2,7 +2,7 @@
 // (Playwright, runner/probe/). Nothing here types anything: it only opens pages on the account's own
 // domain, closes cookie notices and follows the site's own sign-in links until the form shows.
 import { hostAllowed } from "./recipe";
-import { classify, movesFor, sameSite, SCAN_JS, signInLinks, type PageState } from "./signin";
+import { classify, isSignInForm, movesFor, sameSite, SCAN_JS, signInLinks, type PageState } from "./signin";
 
 /** The few browser actions finding needs. Both Puppeteer and Playwright pages fit behind it. */
 export interface Driver {
@@ -31,6 +31,19 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 /** Words that say the site refused the browser rather than showing a page (bot walls, geo blocks). */
 const BLOCKED = /access denied|request (was )?blocked|you have been blocked|forbidden|not available in your (country|region)|pardon our interruption|unusual activity|automated (access|requests)|enable javascript and cookies to continue|bot detection/;
+
+/**
+ * A page that stays empty after loading (no words, links or frames), or answers with a bare error
+ * code: what bot walls show a robot instead of the site. Counted like a refusal, never worked around.
+ */
+export function looksTurnedAway(s: PageState): boolean {
+  const text = s.bodyText.trim();
+  if (BLOCKED.test(text.slice(0, 600)) && !s.links.length) return true;
+  if (/^\{\s*"(error|status|message|code)/.test(text) && text.length < 400) return true;
+  // bot walls often load their check in a frame (Incapsula, DataDome...): only a sign-in frame keeps the page
+  const signInFrame = (s.frames ?? []).some((f) => /log.?in|sign.?in|auth|sso|identity|oauth/i.test(f) && !/incapsula|captcha|challenge|perimeterx|px-cdn/i.test(f));
+  return text.length < 3 && !s.links.length && !signInFrame && !s.user && !s.pass;
+}
 
 // Words for buttons that open a sign-in box on the same page (no link to follow).
 const OPENER_JS = String.raw`(() => {
@@ -80,7 +93,7 @@ export async function findSignIn(d: Driver, startUrl: string, allowed: string, m
     if (home !== startUrl && (await open(home))) { moves.push("home"); entry = home; }
   }
   let state = await scan();
-  for (let n = 0; n < 20 && Date.now() < deadline; n++) {
+  for (let n = 0; n < 30 && Date.now() < deadline; n++) {
     if (!state) state = await scan();
     if (!state) { await sleep(1500); state = await scan(); if (!state) break; }
     if (state.captcha || classify(state, false) === "captcha") return done("captcha");
@@ -93,7 +106,7 @@ export async function findSignIn(d: Driver, startUrl: string, allowed: string, m
       state = null;
       continue;
     }
-    if (state.user || state.pass) return done("form");
+    if (isSignInForm(state)) return done("form");
     if (fresh) {
       // a page just opened may still be drawing its form
       fresh = false;
@@ -101,7 +114,7 @@ export async function findSignIn(d: Driver, startUrl: string, allowed: string, m
       state = null;
       continue;
     }
-    if (BLOCKED.test(state.bodyText.slice(0, 600)) && !state.links.length) blockedSeen++;
+    if (looksTurnedAway(state)) blockedSeen++;
     if (n === 0 || (n === 1 && moves.includes("start_failed"))) {
       moves.push("wait"); // pages that draw their form after loading
       await sleep(3000);
@@ -162,7 +175,9 @@ export async function findSignIn(d: Driver, startUrl: string, allowed: string, m
     fresh = true;
     state = null;
   }
-  if (state?.user || state?.pass) return done("form");
+  // the last move's page was opened but not read yet
+  if (!state && fresh) { await sleep(2200); state = await scan(); }
+  if (state && isSignInForm(state)) return done("form");
   if (state?.signOut) return done("signed_in");
   if (!loadedAny) return done(blockedSeen ? "blocked" : "unreachable");
   if (otherDomain) return done("other_domain");

@@ -34,7 +34,7 @@ import { skipAutoCheck } from "../_shared/sensitive.ts";
 
 /** When the robot last got better at a kind of failure; checks that failed before then are checked again by "Check my accounts". */
 const ROBOT_UPDATED_AT = "2026-12-14T14:45:00Z";
-import { hostOf, PRIVACY_PLATFORM, sameSite, signInRecipeSteps } from "../_shared/signin-recipe.ts";
+import { hostOf, PRIVACY_PLATFORM, sameSite, signInRecipeSteps, signInStartUrl } from "../_shared/signin-recipe.ts";
 
 const ACTIONS: AutoAction[] = ["remove_data", "export_data", "change_password", "delete_account"];
 
@@ -103,7 +103,9 @@ serve(async (req, body) => {
         steps: recipe?.steps ?? [],
         mode: item.mode,
         // always https: plain http pages can be refused by the browser service and would send the password unencrypted
-        start_url: (moved ? `https://${domain}` : acc.url || `https://${domain}`).replace(/^http:\/\//i, "https://"),
+        // sign-in checks never start on a sign-up, reset or one-time link from the export (signInStartUrl)
+        start_url: moved ? `https://${domain}` : item.action === "sign_in_check" ? signInStartUrl(acc.url, domain)
+          : (acc.url || `https://${domain}`).replace(/^http:\/\//i, "https://"),
         // a Claude run always stops for the user's OK before an irreversible click
         unattended_final_ok: item.mode === "claude" ? false : Boolean(appr?.unattended),
         ...(item.mode === "builtin" ? await builtinExtras(admin, domain) : {}),
@@ -207,12 +209,14 @@ serve(async (req, body) => {
       };
       const deletePage = typeof r.delete_page === "string" && /^https:\/\//.test(r.delete_page) && sameSite(r.delete_page, domain) ? r.delete_page.slice(0, 500) : "";
       const at = new Date().toISOString();
+      // the toolbox moves tried, in order (names only), so Admin can see why a site failed
+      const moves = (Array.isArray(body.moves) ? body.moves : []).filter((m: unknown) => typeof m === "string" && /^[a-z_:/.-]{1,60}$/i.test(m)).slice(0, 40) as string[];
       const report = {
         signed_in: r.signed_in === true, problem: problems.includes(r.problem) ? r.problem : "other",
         can_delete: ab(r.can_delete), can_remove_data: ab(r.can_remove_data), can_change_password: ab(r.can_change_password), can_export: ab(r.can_export),
         two_step: ["on", "off"].includes(r.two_step) ? r.two_step : "unknown", delete_page: deletePage,
         summary: String(r.summary ?? "").slice(0, 600), teach: r.teach === true, how: item.mode === "teach" ? "taught" : "built-in", at, domain,
-        close,
+        close, moves,
       };
       await admin.from("accounts").update({ sign_in_check: report, sign_in_checked_at: at }).eq("id", acc.id);
       // what BEraced learned about closing accounts on this site is shared with every user (blanks only)
@@ -222,7 +226,6 @@ serve(async (req, body) => {
         for (const [col, v] of share) if (v) await admin.from("site_directory").update({ [col]: v }).eq("domain", domain).is(col, null);
       }
       // what the toolbox learned: which moves found the form, and the site's sign-in recipe
-      const moves = (Array.isArray(body.moves) ? body.moves : []).filter((m: unknown) => typeof m === "string" && /^[a-z_:/.-]{1,60}$/i.test(m)).slice(0, 40) as string[];
       const win = typeof body.found_by === "string" && report.signed_in ? body.found_by : "";
       if (moves.length && item.mode === "builtin") await admin.rpc("bump_move_stats", { p_moves: moves, p_win: win });
       if (body.recipe_failed === true && item.recipe_id) {

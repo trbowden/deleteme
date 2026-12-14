@@ -59,6 +59,10 @@ automated actions on other sites, and anything hard to undo.
   network allows). Every check also reads the site's public help and privacy pages for a way to close
   (`findClose`, links only) and `/.well-known/change-password`; what it finds is shared in `site_directory` (blanks only).
   The robot doesn't disguise itself or get around bot checks: a site that turns it away is reported as `blocked`.
+  Only a sign-in form gets the user's email (`isSignInForm`: never a newsletter, sign-up or new-password box; a
+  new-password page after the email means no account). A page left blank by a bot wall counts as `blocked`
+  (`looksTurnedAway`). Checks start from the home page when the saved address is a sign-up, reset or one-time link
+  (`signInStartUrl`). Each check keeps its moves (`sign_in_check.moves`) to show why a site failed (Tim, 2026-12-14).
 - Clean slate UI (Tim, 2026-12-13): Today (`/dashboard`) shows "% cleaned up", at most 3 next steps, one group per
   account (`_shared/cleanup.ts`: fix now, close, tidy, gone) and the full list in a collapsed box; "Fix 5 today" (`/fix`)
   asks "Do you still use this?" (`accounts.in_use`) and guides closing (delete page, help page, request form or a

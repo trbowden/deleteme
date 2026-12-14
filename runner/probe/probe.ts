@@ -13,6 +13,14 @@ const conc = Number(process.argv[3] ?? 8);
 const only = process.env.ONLY?.split(",");
 const sites = readFileSync(file, "utf8").split("\n").map((s) => s.trim()).filter((s) => s && !s.startsWith("#")).filter((s) => !only || only.includes(s));
 
+// The account's own domain, as the runner gets it (accounts.domain): the site's name without www or
+// other subdomains, so links to login.<domain> or <domain> itself count as the same site.
+const SECOND = /^(co|com|org|net|gov|ac|edu)\.[a-z]{2}$/;
+function baseDomain(host: string): string {
+  const p = host.toLowerCase().split(".");
+  return p.slice(SECOND.test(p.slice(-2).join(".")) ? -3 : -2).join(".");
+}
+
 function driver(page: Page): Driver {
   return {
     async goto(url) {
@@ -49,7 +57,7 @@ async function worker() {
     const t = Date.now();
     try {
       const r = await Promise.race([
-        findSignIn(driver(page), `https://${site}/`, site, [], async () => {}, 150_000),
+        findSignIn(driver(page), `https://${site}/`, baseDomain(site), [], async () => {}, 150_000),
         new Promise<never>((_, rej) => setTimeout(() => rej(new Error("timeout")), 180_000)),
       ]);
       results.push({ site, outcome: r.outcome, moves: r.moves, found_by: r.found_by, url: page.url(), kind: r.state ? classify(r.state, false) : undefined, ms: Date.now() - t, other: r.other_domain });

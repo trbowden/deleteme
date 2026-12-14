@@ -27,6 +27,10 @@ const SITES: Site[] = [
   { name: "unlabelled username box", domain: "o.test", expect: "form", pages: { "/": shell(`<a href="/login">Login</a>`), "/login": shell(`<form><input type="text"><input type="password"><button>Go</button></form>`) } },
   { name: "start address gone", domain: "p.test", expect: "form", pages: { "/old/login.php": { status: 404 }, "/": shell(`<a href="/members/signin">Member login</a>`), "/members/signin": shell(form()) } },
   { name: "already signed in", domain: "q.test", expect: "signed_in", pages: { "/": shell(`<a href="/logout">Sign out</a>`) } },
+  { name: "newsletter box is not a sign-in", domain: "s.test", expect: "no_form", pages: { "/": shell(`<section><h3>Sign up for news</h3><input type="email" name="email" placeholder="Email address"><button>Subscribe</button></section>`) } },
+  { name: "sign-up box, sign-in link", domain: "t.test", expect: "form", pages: { "/": shell(`<a href="/session/new">Sign in</a><form><input type="email" name="email" placeholder="Enter your email"><button>Sign up for T</button></form>`), "/session/new": shell(form()) } },
+  { name: "sign-up form is not a sign-in", domain: "u.test", expect: "no_form", pages: { "/": shell(`<form><input type="email" name="email"><input type="password" name="pw"><input type="password" name="pw2" placeholder="Confirm password"><button>Create account</button></form>`) } },
+  { name: "bot wall shows a blank page", domain: "v.test", expect: "blocked", pages: { "*": "<html><head></head><body></body></html>" } },
   { name: "header link says Account", domain: "r.test", expect: "form", pages: { "/": shell(`<a href="/myaccount">Account</a>`), "/myaccount": shell(`<h1>Sign in to your account</h1>${form()}`) } },
 ];
 
@@ -74,7 +78,8 @@ for (const site of SITES) {
   const page = await ctx.newPage();
   const start = site.name === "start address gone" ? `https://${site.domain}/old/login.php` : `https://${site.domain}/`;
   const r = await findSignIn(driver(page), start, site.domain, [], async () => {}, 60_000);
-  const ok = r.outcome === site.expect;
+  // a found form must be the sign-in one (fixtures name the password box "password")
+  const ok = r.outcome === site.expect && (r.outcome !== "form" || !!r.state?.pass || site.name === "email first");
   if (ok) pass++; else fails.push(`${site.name}: got ${r.outcome} (${r.moves.join(",")})`);
   console.log(`${ok ? "ok  " : "FAIL"} ${site.name.padEnd(36)} ${r.outcome}${r.found_by ? ` via ${r.found_by}` : ""}`);
   await ctx.close();
