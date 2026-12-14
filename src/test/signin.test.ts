@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { classify, findAbilities, learnedSteps, movesFor, settingsLinks, signInLinks, stepsFromRecording, recordingUsable, type PageState } from "../../runner/src/signin";
+import { classify, looksSignedIn, signInProvider, findAbilities, learnedSteps, movesFor, settingsLinks, signInLinks, stepsFromRecording, recordingUsable, type PageState } from "../../runner/src/signin";
 import { signInRecipeSteps } from "@shared/signin-recipe.ts";
 
 const page = (p: Partial<PageState>): PageState => ({
@@ -84,5 +84,30 @@ describe("recipes", () => {
     expect(signInRecipeSteps([{ goto: "https://example.com/" }, { fill: "#pw", value: "hunter2" }], "example.com")).toEqual([]);
     expect(signInRecipeSteps([{ goto: "https://example.com/" }, { fill: "#pw", value: "{{password}}" }, { final_ok: "Delete" }], "example.com")).toEqual([]);
     expect(signInRecipeSteps([{ goto: "https://example.com/" }, { click: "#a" }], "example.com")).toEqual([]);
+  });
+});
+
+describe("after the password is sent (2026-12-14)", () => {
+  const page = (p: Partial<PageState>): PageState => ({ url: "https://x.com/", user: null, pass: null, submit: null, next: null, signInLinks: [], cookie: null, signOut: false, codeField: false, captcha: false, errorText: "", bodyText: "", links: [], ...p });
+  it("reads more ways of saying the password was wrong", () => {
+    expect(classify(page({ pass: "#pw", errorText: "that email and password combination doesn't match our records" }), true)).toBe("password_refused");
+    expect(classify(page({ pass: "#pw", errorText: "login failed. please try again." }), true)).toBe("password_refused");
+    expect(classify(page({ pass: "#pw", bodyText: "we couldn't sign you in. check your password and try again." }), true)).toBe("password_refused");
+  });
+  it("doesn't call a code request a refused password", () => {
+    expect(classify(page({ bodyText: "check your email for a code" }), true)).toBe("needs_code");
+  });
+  it("sees account links as signed in", () => {
+    expect(classify(page({ url: "https://x.com/home", user: "#search", links: [{ href: "https://x.com/account", text: "My account" }, { href: "https://x.com/orders", text: "Orders" }] }), true)).toBe("signed_in");
+    expect(looksSignedIn(page({ url: "https://x.com/dashboard", links: [{ href: "https://x.com/settings", text: "Settings" }] }))).toBe(true);
+    expect(looksSignedIn(page({ links: [{ href: "https://x.com/account", text: "Account" }] }))).toBe(false);
+  });
+  it("doesn't count account links before the password is sent", () => {
+    expect(classify(page({ links: [{ href: "https://x.com/account", text: "My account" }, { href: "https://x.com/orders", text: "Orders" }] }), false)).toBe("other");
+  });
+  it("names the company that signs you in", () => {
+    expect(signInProvider("https://accounts.google.com/o/oauth2")).toBe("Google");
+    expect(signInProvider("https://login.microsoftonline.com/x")).toBe("Microsoft");
+    expect(signInProvider("https://auth.example-sso.net/")).toBe("auth.example-sso.net");
   });
 });

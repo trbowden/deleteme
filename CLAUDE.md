@@ -52,8 +52,8 @@ automated actions on other sites, and anything hard to undo.
 - Updating the user's password manager (Tim, 2026-12-12): no password manager lets BEraced write to it, so
   `/password-manager` lists passwords the robot changed (download as a Chrome-format CSV, vault `manager_export`, aal2,
   logged) and closed or gone accounts to delete by hand, until the user marks each done (`accounts.manager_synced_at`).
-- Robot success rate (Tim, 2026-12-13): targets are a definite answer on 70% of sign-in checks (signed in, password
-  refused, no account, or a code asked) and a known way to close for 80% of open accounts on working sites (Admin >
+- Robot success rate (Tim, 2026-12-13): targets are a definite answer on 70% of sign-in checks on sites that allow robots (no puzzle, not turned away; Tim, 2026-12-14) (signed in, password
+  refused, no account, a code asked, or signs in through another company) and a known way to close for 80% of open accounts on working sites (Admin >
   Robot, `robot_report()`). The finder (`runner/src/find.ts`) is shared with the local test bench
   (`bun runner/probe/fixtures.ts`, synthetic sites, no network; `runner/probe/probe.ts` for real sites where the
   network allows). Every check also reads the site's public help and privacy pages for a way to close
