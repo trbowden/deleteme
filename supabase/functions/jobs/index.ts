@@ -10,7 +10,7 @@ import { refreshDirectory } from "../_shared/directory.ts";
 import { logEvent } from "../_shared/events.ts";
 import { checkAccountSite } from "../_shared/sites-gone.ts";
 import { checksAllowed, startSignInCheck } from "../_shared/automation.ts";
-import { isSensitiveSite } from "../_shared/sensitive.ts";
+import { skipAutoCheck } from "../_shared/sensitive.ts";
 import { nextSteps, progress, type CleanAccount } from "../_shared/cleanup.ts";
 import { sendEmail } from "../_shared/notify.ts";
 import type { SupabaseClient } from "npm:@supabase/supabase-js@2";
@@ -122,8 +122,8 @@ async function signInChecks(admin: SupabaseClient): Promise<number> {
   let n = 0;
   for (const a of due ?? []) {
     if (n >= slots) break;
-    if (isSensitiveSite(a.domain, a.site_name)) {
-      // banks, brokers and government sites only when the user starts the check themselves
+    if (skipAutoCheck(a.domain, a.site_name)) {
+      // banks, brokers, government sites and email accounts only when the user starts the check themselves
       await admin.from("accounts").update({ sign_in_check_due: false }).eq("id", a.id);
       continue;
     }
