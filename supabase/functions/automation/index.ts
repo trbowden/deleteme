@@ -33,7 +33,7 @@ import { checkAccountSite, forgetAllGoneSites, forgetGoneSite } from "../_shared
 import { skipAutoCheck } from "../_shared/sensitive.ts";
 
 /** When the robot last got better at a kind of failure; checks that failed before then are checked again by "Check my accounts". */
-const ROBOT_UPDATED_AT = "2026-12-14T14:45:00Z";
+const ROBOT_UPDATED_AT = "2026-12-15T18:00:00Z";
 import { hostOf, PRIVACY_PLATFORM, sameSite, signInRecipeSteps, signInStartUrl } from "../_shared/signin-recipe.ts";
 
 const ACTIONS: AutoAction[] = ["remove_data", "export_data", "change_password", "delete_account"];
