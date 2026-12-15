@@ -72,3 +72,8 @@ automated actions on other sites, and anything hard to undo.
   weekly "3 things" email (jobs tick, `profiles.weekly_email`), and "How we protect you" (`/how-we-protect-you`, public
   `/security`): every line there must stay true.
 - Shared logic used by both the website and functions lives in `supabase/functions/_shared/` as pure TypeScript.
+- Plans (Tim, 2026-12-15): Free, Plus ($6, 3 email accounts), Pro ($15, 10), Max ($20/$200 a year, 100, everything in
+  Pro; migration `20261215190000_plans_max.sql`). Stripe prices are made on first checkout (`planPrice`). The plans
+  table groups rows into "Only BEraced" (`features.only_beraced`, from the comparison with ten privacy services) and
+  "Also in other privacy services"; features not built yet have `listed = false` and stay off the plans table and the
+  Features page. Every listed line must describe what BEraced really does.

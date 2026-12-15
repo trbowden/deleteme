@@ -3,7 +3,7 @@ import { Lock } from "lucide-react";
 import { PageHeader } from "@/components/AppLayout";
 import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
-import { supabase, useSave } from "@/hooks/useDb";
+import { supabase, useRows, useSave } from "@/hooks/useDb";
 import { useAuth } from "@/lib/auth";
 import { money, useEntitlements, type Entitlement } from "@/lib/entitlements";
 
@@ -19,8 +19,11 @@ export default function Features() {
     },
     ["entitlements"],
   );
+  // features not built yet are kept off this page (features.listed)
+  const hidden = useRows<{ key: string }[]>(["features", "unlisted"], () => supabase.from("features").select("key").eq("listed", false));
+  const skip = new Set((hidden.data ?? []).map((f) => f.key));
   const groups = new Map<string, Entitlement[]>();
-  for (const e of ent.data ?? []) groups.set(e.category, [...(groups.get(e.category) ?? []), e]);
+  for (const e of (ent.data ?? []).filter((x) => !skip.has(x.feature_key))) groups.set(e.category, [...(groups.get(e.category) ?? []), e]);
 
   return (
     <div>
