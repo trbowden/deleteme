@@ -7,7 +7,7 @@ import { hostAllowed, usesSecret, type Job, type Step } from "./recipe";
 import {
   classify, closeLinks, COLLECT_JS, findCloseWays, type CloseWays, findAbilities, learnedSteps, RECORD_JS, recordingUsable, SCAN_JS, settingsLinks,
   stepsFromRecording, type Findings, type PageKind, type PageState, type Recorded,
-  signInProvider,
+  signInProvider, offersSignUp,
 } from "./signin";
 import { runStep } from "./index";
 import { findSignIn, type Driver } from "./find";
@@ -152,6 +152,8 @@ async function signIn(page: Page, job: Job, say: (t: string) => Promise<void>): 
     for (let k = 0; k < 6; k++) {
       await sleep(1500);
       state = await scan(page);
+      // the site wants a new password or account for this email: it has no account for it (never typed)
+      if (offersSignUp(state)) return { kind: "no_account", moves, found_by: foundBy, learned: [], recipe_failed: recipeFailed, url: page.url() };
       if (state.pass) break;
       const kind = classify(state, false);
       if (kind === "needs_code" || kind === "no_account" || kind === "captcha") return { kind, moves, found_by: foundBy, learned: [], recipe_failed: recipeFailed, url: page.url() };

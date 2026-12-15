@@ -25,11 +25,15 @@ export interface PageState {
   bodyText: string;          // the start of the page's visible text, lower case
   links: { href: string; text: string }[];
   frames?: string[];         // addresses of frames on the page
+  formText?: string;         // the words around the form's boxes and on its buttons, lower case
+  actionText?: string;       // the words on the form's own submit / Next button, lower case
+  passCount?: number;        // password boxes in that form (2 or more: sign-up or new password)
+  challenge?: boolean;       // a visible puzzle window (shown after sending, even with the form still there)
 }
 
 export type PageKind = "captcha" | "needs_code" | "password_refused" | "no_account" | "signed_in" | "password_form" | "email_first" | "other";
 
-const REFUSED = /(incorrect|wrong|invalid|not valid)\b[^.]{0,40}\b(password|credentials|sign.?in|log.?in|details)|password\b[^.]{0,30}\b(incorrect|wrong|invalid|doesn'?t match|did ?n[o']t match|not correct)|(email|username) (and|or) password (is|are|was|were) (incorrect|wrong|invalid)|too many (failed )?(attempts|tries)/;
+const REFUSED = /(incorrect|wrong|invalid|not valid)\b[^.]{0,40}\b(password|credentials|sign.?in|log.?in|details)|password\b[^.]{0,30}\b(incorrect|wrong|invalid|doesn'?t match|did ?n[o']t match|not correct|(isn'?t|is not|was not|wasn'?t) (right|correct|valid))|(email|username) (and|or) password (is|are|was|were) (incorrect|wrong|invalid)|too many (failed )?(attempts|tries)/;
 const NO_ACCOUNT = /(no|couldn'?t find (an|your)|can'?t find (an|your)|unable to find (an|your)) account|account (does not|doesn'?t) exist|(isn'?t|is not|not) registered|we don'?t recognize (that|this|your) (email|username)|no user (found|with)|user (does not|doesn'?t) exist|create (an|your) account to continue/;
 const CODE = /(verification|security|sign.?in|login|one.?time|6.?digit) code|enter the code|we (sent|texted|emailed) (you )?a code|code (we|was) sent|authenticator app|approve (the|this) sign.?in|check your (phone|email) (to|for)/;
 // Looser signs used only after the password was sent (Tim, 2026-12-14: "answer unclear" was 18% of checks).
@@ -42,6 +46,32 @@ export function looksSignedIn(s: PageState): boolean {
   if (s.signOut) return true;
   const accountLinks = s.links.filter((l) => ACCOUNT_LINK.test(l.text)).length;
   return accountLinks >= 2 || (accountLinks >= 1 && ACCOUNT_URL.test(s.url));
+}
+
+const SIGNUP = /sign ?up|subscribe|newsletter|\bjoin\b|register|create (an |your |my )?account|get started|start (your )?free|free trial|try (it )?free|\bnews\b|offers|updates|deals|promotions|stay (in touch|informed|connected)|notify me|get (the )?(app|link)/;
+const SIGNIN = /\b(sign|log) ?in\b|\blogin\b|\blog on\b|\bsign on\b|\bcontinue\b|\bnext\b|welcome back|\bpassword\b/;
+const NEW_PASSWORD = /confirm (your |new )?password|re-?enter (your )?password|repeat (your )?password|create (a |your )?password|choose (a |your )?password|new password|set (a |your )?password/;
+const SIGNIN_URL = /log.?in|sign.?in|log.?on|sign.?on|\bauth|\bsso\b|identifier|session|account|member/i;
+
+/**
+ * Whether the boxes on the page are a sign-in form, not a newsletter, a sign-up or a new-password form
+ * (Tim, 2026-12-14: an email box under "Sign up for news" must never get the user's email).
+ */
+export function isSignInForm(s: PageState): boolean {
+  if (!s.user && !s.pass) return false;
+  const form = s.formText ?? "";
+  const action = s.actionText ?? "";
+  if (SIGNUP.test(action) && !/\b(sign|log) ?in\b|\blogin\b/.test(action)) return false;
+  if (s.pass) return (s.passCount ?? 1) < 2 && !NEW_PASSWORD.test(form);
+  // an email box with no password box: only when it says sign-in, or sits on a sign-in address
+  if (SIGNIN.test(form)) return true;
+  if (SIGNUP.test(form)) return false;
+  return SIGNIN_URL.test(s.url);
+}
+
+/** After the email, the site asks to create a password or account: there is no account for it. */
+export function offersSignUp(s: PageState): boolean {
+  return !!s.pass && ((s.passCount ?? 1) >= 2 || NEW_PASSWORD.test(s.formText ?? "") || (SIGNUP.test(s.actionText ?? "") && !/\b(sign|log) ?in\b/.test(s.actionText ?? "")));
 }
 
 /** Who runs a sign-in page on another company's site, in words a user knows. */
@@ -64,9 +94,12 @@ export function classify(s: PageState, submitted: boolean): PageKind {
   const text = `${s.errorText} ${s.bodyText.slice(0, 3000)}`;
   if (s.captcha || CAPTCHA.test(text)) return "captcha";
   if (submitted) {
-    if (REFUSED.test(s.errorText) || (s.pass && REFUSED.test(text))) return "password_refused";
-    if (NO_ACCOUNT.test(s.errorText) || (s.pass && NO_ACCOUNT.test(text))) return "no_account";
-    if (s.pass && (REFUSED_MORE.test(s.errorText) || REFUSED_MORE.test(s.bodyText.slice(0, 3000)))) return "password_refused";
+    if (s.challenge) return "captcha";
+    // the form's own words hold the error on many sites, wherever it sits on the page
+    const near = `${s.errorText} ${s.formText ?? ""}`;
+    if (REFUSED.test(near) || (s.pass && REFUSED.test(text))) return "password_refused";
+    if (NO_ACCOUNT.test(near) || (s.pass && NO_ACCOUNT.test(text))) return "no_account";
+    if (s.pass && (REFUSED_MORE.test(near) || REFUSED_MORE.test(s.bodyText.slice(0, 3000)))) return "password_refused";
   } else if (NO_ACCOUNT.test(s.errorText)) return "no_account";
   if (s.codeField || (!s.pass && CODE.test(s.errorText + " " + s.bodyText.slice(0, 1500)))) return "needs_code";
   if (s.signOut && !s.pass) return "signed_in";
@@ -303,16 +336,24 @@ export const SCAN_JS = String.raw`(() => {
   const cookieBtns = buttons.filter((b) => /cookie|consent|gdpr|privacy/i.test((b.closest('[id],[class]') || b).outerHTML.slice(0, 400)) || /cookie/i.test((b.closest('div,section,aside') || b).innerText || ''));
   const cookieEl = cookieBtns.find((b) => /reject|decline|necessary|essential only|refuse/i.test(words(b))) || cookieBtns.find((b) => /accept|agree|allow|ok|got it/i.test(words(b))) || null;
   const signOut = clickable.some((e) => /^\s*(sign|log) ?out\b/i.test(words(e)) || /logout|signout|sign_out|log_out|sign-out|log-out/i.test(e.getAttribute('href') || ''));
+  const challenge = deepAll('iframe').filter(visible).some((f) => /recaptcha\/(api2|enterprise)\/bframe|hcaptcha\.com\/.*(challenge|frame=challenge)|arkoselabs|funcaptcha|challenges\.cloudflare|captcha-delivery|geo\.captcha/i.test(f.src || '') && f.getBoundingClientRect().height > 100);
   const captcha = !!document.querySelector('iframe[src*="recaptcha"],iframe[src*="hcaptcha"],iframe[src*="challenges.cloudflare"],iframe[src*="arkoselabs"],iframe[src*="funcaptcha"],#px-captcha,.g-recaptcha,.h-captcha') && !passEl;
   const errs = Array.from(document.querySelectorAll('[role=alert],[aria-live],.error,.errors,.alert,.alert-danger,.form-error,.error-message,[class*=error],[id*=error]')).filter(visible).map((e) => e.innerText).join(' ');
   const body = (document.body ? document.body.innerText : '').replace(/\s+/g, ' ').toLowerCase().slice(0, 6000);
   const links = Array.from(document.querySelectorAll('a[href]')).filter(visible).slice(0, 300).map((a) => ({ href: a.href, text: words(a) }));
   const frames = Array.from(document.querySelectorAll('iframe[src]')).map((f) => f.src).filter((s) => /^https:/.test(s)).slice(0, 10);
+  // the words around the form (its own text, or a few levels up when the boxes have no <form>)
+  let box = form;
+  if (!box && (passEl || userEl)) { box = (passEl || userEl).parentElement; for (let k = 0; k < 4 && box && box.parentElement && (box.innerText || '').length < 60; k++) box = box.parentElement; }
+  const boxText = box ? (box.innerText || '').replace(/\s+/g, ' ').toLowerCase().slice(0, 400) : '';
+  const actionEl = passEl ? submitEl : nextEl;
+  const passCount = passEl ? inputs.filter((e) => (e.getAttribute('type') || '').toLowerCase() === 'password' && (!form || e.form === form)).length : 0;
   return {
     url: location.href, user: userEl ? stable(userEl) : null, pass: passEl ? stable(passEl) : null,
     submit: submitEl ? stable(submitEl) : null, next: nextEl ? stable(nextEl) : null, signInLinks: signIn,
     cookie: cookieEl ? stable(cookieEl) : null, signOut, codeField: !!codeEl && !passEl, captcha,
     errorText: errs.replace(/\s+/g, ' ').toLowerCase().slice(0, 600), bodyText: body, links, frames,
+    formText: boxText, actionText: actionEl ? words(actionEl).toLowerCase() : '', passCount, challenge,
   };
 })()`;
 

@@ -50,3 +50,22 @@ export function hostOf(url: string): string {
     return "";
   }
 }
+
+// Saved addresses that are not a sign-in page: sign-up, password reset, invitations, one-time links.
+// Opening them can use up someone's link or start a new account, so checks start from the home page.
+const NOT_SIGNIN_START = /sign-?up|register|registration|join|enrol|create-?account|createaccount|reset|forgot|recover|activate|verify|confirm|invit|unsubscribe|logout|signout|sign-out|log-out|checkout|token=|[0-9a-f]{24,}/i;
+
+/** Where a sign-in check starts: the saved address when it's an ordinary page on the account's domain, else the home page. */
+export function signInStartUrl(url: string | null | undefined, domain: string): string {
+  const home = `https://${domain}`;
+  if (!url) return home;
+  try {
+    const u = new URL(url.replace(/^http:\/\//i, "https://"));
+    const h = u.hostname.toLowerCase();
+    if (h !== domain && !h.endsWith(`.${domain}`)) return home;
+    if (u.port || NOT_SIGNIN_START.test(u.pathname + u.search)) return home;
+    return `https://${u.host}${u.pathname}`;
+  } catch {
+    return home;
+  }
+}
