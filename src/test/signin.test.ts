@@ -172,3 +172,14 @@ describe("after the password (2026-12-14)", () => {
     expect(classify(page({ pass: "#p", challenge: true }), false)).toBe("password_form");
   });
 });
+
+describe("what the robot saw (2026-12-15)", () => {
+  it("keeps short tags, never page words, ids or the query", async () => {
+    const { seenTags } = await import("../../runner/src/signin");
+    expect(seenTags(page({ url: "https://login.example.com/u/12345/login?email=a@b.c", pass: "#p", errorText: "something" }))).toEqual(["seen:pass", "seen:error", "host:login", "at:/u"]);
+    expect(seenTags(page({ url: "https://www.example.com/", codeField: true }))).toEqual(["seen:code", "host:www", "at:/"]);
+    expect(seenTags(null)).toEqual(["seen:nothing"]);
+    expect(seenTags(page({ url: "https://github.com/timsmith", signOut: true }))).toContain("at:/other");
+    for (const t of seenTags(page({ url: "https://a.example.com/Tim%20Smith99/x", user: "#u" }))) expect(t).toMatch(/^[a-z_:/.-]{1,60}$/i);
+  });
+});

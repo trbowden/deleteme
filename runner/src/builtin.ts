@@ -7,7 +7,7 @@ import { hostAllowed, usesSecret, type Job, type Step } from "./recipe";
 import {
   classify, closeLinks, COLLECT_JS, findCloseWays, type CloseWays, findAbilities, learnedSteps, RECORD_JS, recordingUsable, SCAN_JS, settingsLinks,
   stepsFromRecording, type Findings, type PageKind, type PageState, type Recorded,
-  signInProvider, offersSignUp,
+  signInProvider, offersSignUp, PASSWORD_OPTION_JS, seenTags,
 } from "./signin";
 import { runStep } from "./index";
 import { findSignIn, type Driver } from "./find";
@@ -38,7 +38,40 @@ interface SignInResult {
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 async function scan(page: Page): Promise<PageState> {
-  return (await page.evaluate(SCAN_JS)) as PageState;
+  // a page that is moving on (after a click or a submit) can't be read for a moment: try again
+  for (let k = 0; ; k++) {
+    try {
+      return (await page.evaluate(SCAN_JS)) as PageState;
+    } catch (e) {
+      if (k >= 3) throw e;
+      await sleep(1500);
+    }
+  }
+}
+
+/** Reads what the site answered after the password: slow sites get about 15 seconds before it's unclear. */
+async function readAnswer(page: Page): Promise<{ kind: Outcome; after: PageState | null }> {
+  await sleep(2500);
+  let after = await scan(page).catch(() => null);
+  let kind: Outcome = after ? classify(after, true) : "unclear";
+  for (const wait of [3500, 4000, 5000]) {
+    if (kind !== "password_form" && kind !== "other") break;
+    await sleep(wait);
+    after = await scan(page).catch(() => null);
+    kind = after ? classify(after, true) : "unclear";
+  }
+  if (kind === "password_form" || kind === "other") kind = "unclear";
+  return { kind, after };
+}
+
+/** Short tag for what went wrong, kept with the check's moves. */
+function errorTag(e: unknown): string {
+  const m = String((e as Error)?.message ?? e).toLowerCase();
+  if (/refused: this page isn'?t on/.test(m)) return "error:left_site";
+  if (/execution context|detached|navigat/.test(m)) return "error:page_changed";
+  if (/net::|err_|dns|connection|timeout|timed out/.test(m)) return "error:network";
+  if (/session|browser|target closed|protocol/.test(m)) return "error:browser";
+  return "error:other";
 }
 
 async function go(page: Page, url: string, allowed: string): Promise<boolean> {
@@ -95,10 +128,9 @@ async function typeInto(page: Page, selector: string, value: string, allowed: st
 }
 
 /** Signs in once: the saved recipe first, then the toolbox. The password is sent at most once. */
-async function signIn(page: Page, job: Job, say: (t: string) => Promise<void>): Promise<SignInResult> {
+async function signIn(page: Page, job: Job, say: (t: string) => Promise<void>, moves: string[] = []): Promise<SignInResult> {
   const site = job.site.name;
   const allowed = job.allowed_domain;
-  const moves: string[] = [];
   let recipeFailed = false;
   const deadline = Date.now() + 210_000;
 
@@ -116,10 +148,9 @@ async function signIn(page: Page, job: Job, say: (t: string) => Promise<void>): 
       if (r === "pause") return { kind: "needs_code", moves, found_by: "recipe", learned: [], recipe_failed: false, url: page.url() };
     }
     if (ok || typedPassword) {
-      await sleep(2500);
-      let kind: Outcome = classify(await scan(page), true);
-      if (kind === "password_form") { await sleep(3000); kind = classify(await scan(page), true); }
-      return { kind: kind === "password_form" ? "unclear" : kind, moves, found_by: "recipe", learned: [], recipe_failed: !ok, url: page.url() };
+      const { kind, after } = await readAnswer(page);
+      if (kind === "unclear") moves.push(...seenTags(after));
+      return { kind, moves, found_by: "recipe", learned: [], recipe_failed: !ok, url: page.url() };
     }
     recipeFailed = true; // the page changed before the password: find the way again
   }
@@ -149,16 +180,22 @@ async function signIn(page: Page, job: Job, say: (t: string) => Promise<void>): 
     await say("Going on to the password page");
     if (nextSel) await click(page, nextSel);
     else await Promise.all([page.waitForNetworkIdle({ idleTime: 800, timeout: 20_000 }).catch(() => null), page.keyboard.press("Enter")]);
-    for (let k = 0; k < 6; k++) {
+    let pwOption = false;
+    for (let k = 0; k < 8; k++) {
       await sleep(1500);
       state = await scan(page);
+      // sites that offer a code or a link first: open their password box instead (changes nothing)
+      if (!state.pass && !pwOption && k >= 2) {
+        const sel = await page.evaluate(PASSWORD_OPTION_JS).catch(() => null) as string | null;
+        if (sel) { pwOption = true; moves.push("password_option"); await click(page, sel); continue; }
+      }
       // the site wants a new password or account for this email: it has no account for it (never typed)
       if (offersSignUp(state)) return { kind: "no_account", moves, found_by: foundBy, learned: [], recipe_failed: recipeFailed, url: page.url() };
       if (state.pass) break;
       const kind = classify(state, false);
       if (kind === "needs_code" || kind === "no_account" || kind === "captcha") return { kind, moves, found_by: foundBy, learned: [], recipe_failed: recipeFailed, url: page.url() };
     }
-    if (!state.pass) return { kind: "no_form", moves, found_by: foundBy, learned: [], recipe_failed: recipeFailed, url: page.url() };
+    if (!state.pass) { moves.push(...seenTags(state)); return { kind: "no_form", moves, found_by: foundBy, learned: [], recipe_failed: recipeFailed, url: page.url() }; }
     if (!nextSel) nextSel = null;
   }
 
@@ -169,17 +206,8 @@ async function signIn(page: Page, job: Job, say: (t: string) => Promise<void>): 
   await typeInto(page, passSel, job2.password, allowed);
   if (submitSel) await click(page, submitSel);
   else await Promise.all([page.waitForNetworkIdle({ idleTime: 800, timeout: 20_000 }).catch(() => null), page.keyboard.press("Enter")]);
-  await sleep(2500);
-  let after = await scan(page).catch(() => null);
-  let kind: Outcome = after ? classify(after, true) : "unclear";
-  // slow sites: look again a few times (about 15 seconds in all) before calling it unclear
-  for (const wait of [3500, 4000, 5000]) {
-    if (kind !== "password_form" && kind !== "other") break;
-    await sleep(wait);
-    after = await scan(page).catch(() => null);
-    kind = after ? classify(after, true) : "unclear";
-  }
-  if (kind === "password_form" || kind === "other") kind = "unclear";
+  const { kind, after } = await readAnswer(page);
+  if (kind === "unclear") moves.push(...seenTags(after));
   await say(kind === "signed_in" ? `Signed in to ${site}` : kind === "password_refused" ? `${site} refused the saved password` : kind === "needs_code" ? `${site} asked for a sign-in code` : `Checking what ${site} answered`);
   const learned = kind === "signed_in" || kind === "needs_code"
     ? learnedSteps({ url: entry, cookie, user: userSel, next: userSel && nextSel ? nextSel : null, pass: passSel, submit: submitSel })
@@ -322,12 +350,15 @@ function say(h: Helpers) {
 export async function builtinRun(h: Helpers, job: Job) {
   await h.step.do("tell", () => h.call("runner_update", { run_item_id: h.id, current_step: `Finding ${job.site.name}'s sign-in page` }).then(() => true));
   const r = await h.step.do("sign in", { retries: { limit: 0, delay: "1 second" }, timeout: "5 minutes" }, async () => {
+    const moves: string[] = [];
     const { browser, page } = await h.attach(h.sessionId);
     try {
       await page.setViewport({ width: 1280, height: 800 });
-      return await signIn(page, await h.getJob(), say(h));
+      return await signIn(page, await h.getJob(), say(h), moves);
     } catch (e) {
-      return { kind: "unreachable" as Outcome, moves: [], found_by: null, learned: [], recipe_failed: false, url: (e as Error).message.slice(0, 200) };
+      // keep the moves made so far and what went wrong; only a page that wouldn't load is "couldn't open"
+      const tag = errorTag(e);
+      return { kind: (tag === "error:network" && !moves.length ? "unreachable" : "other") as Outcome, moves: [...moves, tag], found_by: null, learned: [], recipe_failed: false, url: (e as Error).message.slice(0, 200) };
     } finally {
       browser.disconnect();
     }
