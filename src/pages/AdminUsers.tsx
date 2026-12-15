@@ -54,7 +54,7 @@ export function AdminUsers() {
         <Select value={filter} onValueChange={setFilter}>
           <SelectTrigger className="w-48"><SelectValue /></SelectTrigger>
           <SelectContent>
-            <SelectItem value="all">Everyone</SelectItem><SelectItem value="free">Free plan</SelectItem><SelectItem value="plus">Plus</SelectItem><SelectItem value="pro">Pro</SelectItem>
+            <SelectItem value="all">Everyone</SelectItem><SelectItem value="free">Free plan</SelectItem><SelectItem value="plus">Plus</SelectItem><SelectItem value="pro">Pro</SelectItem><SelectItem value="max">Max</SelectItem><SelectItem value="max">Max</SelectItem>
             <SelectItem value="paid">Paying</SelectItem><SelectItem value="comp">Free plan given</SelectItem><SelectItem value="problem">Payment problems</SelectItem>
             <SelectItem value="unconfirmed">Email not confirmed</SelectItem><SelectItem value="suspended">Suspended</SelectItem>
           </SelectContent>
@@ -149,7 +149,7 @@ function UserSheet({ id, onClose }: { id: string; onClose: () => void }) {
                 <>
                   <p className="text-xs text-muted-foreground">Overrides any paid plan while it lasts. Stripe isn't charged or changed.</p>
                   <div className="flex flex-wrap items-end gap-2">
-                    <div><Label className="text-xs">Plan</Label><Select value={compPlan} onValueChange={setCompPlan}><SelectTrigger className="w-28"><SelectValue /></SelectTrigger><SelectContent><SelectItem value="plus">Plus</SelectItem><SelectItem value="pro">Pro</SelectItem></SelectContent></Select></div>
+                    <div><Label className="text-xs">Plan</Label><Select value={compPlan} onValueChange={setCompPlan}><SelectTrigger className="w-28"><SelectValue /></SelectTrigger><SelectContent><SelectItem value="plus">Plus</SelectItem><SelectItem value="pro">Pro</SelectItem><SelectItem value="max">Max</SelectItem></SelectContent></Select></div>
                     <div><Label className="text-xs">Until (blank = no end)</Label><Input type="date" value={compUntil} onChange={(e) => setCompUntil(e.target.value)} /></div>
                     <div className="flex-1"><Label className="text-xs">Note</Label><Input value={compNote} onChange={(e) => setCompNote(e.target.value)} placeholder="e.g. beta tester" /></div>
                     <Button size="sm" disabled={busy} onClick={() => act({ action: "set_comp", plan_id: compPlan, until: compUntil ? `${compUntil}T23:59:59` : null, note: compNote }, "Free plan given")}>Give</Button>

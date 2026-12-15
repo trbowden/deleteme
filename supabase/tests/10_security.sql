@@ -344,3 +344,14 @@ do $$ begin
 end $$;
 select set_config('request.jwt.claim.role', '', false);
 delete from public.broker_optouts;
+
+-- Plans (2026-12-15): Max for up to 100 email accounts; the plans table splits what only BEraced does
+do $$ begin
+  assert (select price_month_cents = 2000 and price_year_cents = 20000 from public.plans where id = 'max'), 'Max is $20 a month';
+  assert (select limit_value = 100 from public.plan_features where plan_id = 'max' and feature_key = 'google_accounts'), 'Max allows 100 email accounts';
+  assert (select enabled from public.plan_features where plan_id = 'max' and feature_key = 'unattended_deletions'), 'Max has everything in Pro';
+  assert (select count(*) from public.features where only_beraced) >= 5, 'competitive edge marked';
+  assert (select not listed from public.features where key = 'family_mode'), 'unbuilt features are not listed';
+  assert (select bool_and(enabled) from public.plan_features where feature_key = 'data_brokers'), 'people-search opt-outs on every plan';
+  assert not exists (select 1 from public.plans where description ilike '%google%'), 'plans name email accounts, not Google';
+end $$;
