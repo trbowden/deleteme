@@ -227,7 +227,9 @@ serve(async (req, body) => {
       }
       // what the toolbox learned: which moves found the form, and the site's sign-in recipe
       const win = typeof body.found_by === "string" && report.signed_in ? body.found_by : "";
-      if (moves.length && item.mode === "builtin") await admin.rpc("bump_move_stats", { p_moves: moves, p_win: win });
+      // what the robot saw and errors (seen:, at:, host:, error:) are notes, not moves
+      const realMoves = moves.filter((m) => !/^(seen|at|host|error):/.test(m));
+      if (realMoves.length && item.mode === "builtin") await admin.rpc("bump_move_stats", { p_moves: realMoves, p_win: win });
       if (body.recipe_failed === true && item.recipe_id) {
         await admin.from("recipes").update({ status: "broken", last_failure_at: at, failure_note: "The sign-in page changed" }).eq("id", item.recipe_id);
       } else if (item.recipe_id && report.signed_in) {

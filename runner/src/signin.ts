@@ -69,6 +69,40 @@ export function isSignInForm(s: PageState): boolean {
   return SIGNIN_URL.test(s.url);
 }
 
+/**
+ * What the robot last saw, as short tags kept with the check (no words from the page, no ids, no query):
+ * which boxes showed, an error, a puzzle, and the address's first folder. Shows why a site came out unclear.
+ */
+const ROUTE_WORDS = /^(login|log-in|signin|sign-in|sign_in|logon|account|accounts|myaccount|my-account|my|u|auth|authorize|oauth|sso|identity|identifier|session|sessions|dashboard|home|feed|profile|settings|user|users|member|members|customer|customers|portal|app|verify|verification|mfa|2fa|challenge|checkpoint|security|password|reset|error|welcome|en|us|en-us|en_us|ap|s|secure|signup|sign-up|register|index\.html?|default\.aspx)$/;
+
+export function seenTags(s: PageState | null): string[] {
+  if (!s) return ["seen:nothing"];
+  const t = [s.pass ? "seen:pass" : "", s.user ? "seen:user" : "", s.codeField ? "seen:code" : "", s.errorText.trim() ? "seen:error" : "",
+    s.captcha || s.challenge ? "seen:puzzle" : "", s.signOut ? "seen:signout" : "", looksSignedIn(s) ? "seen:account_links" : ""].filter(Boolean);
+  let path = "/";
+  try {
+    const u = new URL(s.url);
+    // only common route words: a folder named after the user (github.com/<name>) becomes "other"
+    const first = (u.pathname.split("/").filter(Boolean)[0] ?? "").toLowerCase();
+    path = !first ? "/" : ROUTE_WORDS.test(first) ? `/${first}` : "/other";
+    t.push(`host:${u.hostname.split(".").slice(0, -2).join(".").replace(/[^a-z.-]/gi, "").slice(0, 20) || "-"}`);
+  } catch { /* keep "/" */ }
+  t.push(`at:${path}`);
+  return t.length ? t : ["seen:nothing"];
+}
+
+// "Use a password instead" and the like, on email-first pages that offer a code or link first. Opening the
+// password box changes nothing on the account.
+export const PASSWORD_OPTION_JS = String.raw`(() => {
+  const vis = (el) => { const r = el.getBoundingClientRect(); const st = getComputedStyle(el); return r.width > 2 && r.height > 2 && st.visibility !== 'hidden' && st.display !== 'none'; };
+  const w = (el) => (el.getAttribute('aria-label') || el.innerText || el.value || '').replace(/\s+/g, ' ').trim();
+  const el = Array.from(document.querySelectorAll('button,a,[role=button],[role=link],input[type=button],input[type=submit]')).filter(vis)
+    .find((e) => /^(use|enter|sign in with|log in with|login with|continue with|use your|type) (a |your )?password|password instead|^password$/i.test(w(e)));
+  if (!el) return null;
+  el.setAttribute('data-beraced-pw', '1');
+  return '[data-beraced-pw="1"]';
+})()`;
+
 /** After the email, the site asks to create a password or account: there is no account for it. */
 export function offersSignUp(s: PageState): boolean {
   return !!s.pass && ((s.passCount ?? 1) >= 2 || NEW_PASSWORD.test(s.formText ?? "") || (SIGNUP.test(s.actionText ?? "") && !/\b(sign|log) ?in\b/.test(s.actionText ?? "")));
